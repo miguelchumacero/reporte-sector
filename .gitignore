@@ -78,8 +78,12 @@ Thumbs.db
 .DS_Store
 *.lnk
 
-# uv
-uv.lock
+# uv — lock file se commitea para builds reproducibles en Cloud Run
+# uv.lock  ← no excluir
+
+# Claude Code — archivos internos del asistente
+.claude/
+memory/
 
 # Node (if used for any frontend tasks)
 node_modules/

@@ -2,11 +2,11 @@
 
 ## Descripción
 
-Automatización de inteligencia comercial por sectores para Neo. Genera un informe Excel
-en formato fijo analizando documentos regulatorios financieros del Perú (SBS, BCRP) con
-IA generativa (Gemini), complementado con búsqueda web para sectores no financieros.
+Automatización de inteligencia comercial para Neo. Genera un informe Excel en formato fijo
+analizando datos financieros regulatorios del Perú (SBS) con IA generativa (Gemini).
 
-**Excel de referencia:** `Inteligencia comercial - sectores priorizados Neo (act. 03_2025) (1).xlsx`
+**Sectores:** Banca y Seguros (regulados por SBS, únicos con datos machine-readable estables).
+**Referencia:** `Inteligencia comercial - sectores priorizados Neo (act. 03_2025) (1).xlsx`
 
 ---
 
@@ -15,311 +15,309 @@ IA generativa (Gemini), complementado con búsqueda web para sectores no financi
 ```
 reporte-sector/
 ├── app/
-│   ├── main.py                        # FastAPI — POST /v1/reports/generate
-│   │                                  #           POST /v1/reports/generate-from-sources (Fase 2)
+│   ├── main.py                        # FastAPI — sync + async endpoints + SSE + CORS
 │   ├── core/config.py                 # Settings (pydantic-settings) + MONTH_MAP
 │   ├── models/
 │   │   ├── sector.py                  # SectorAnalysis, SectorFinancialData, ReportData
-│   │   └── report.py                  # GenerateReportRequest (Fase 3)
-│   ├── templates/
-│   │   └── excel_template.py          # ExcelTemplateBuilder — determinista, sin LLM
+│   │   └── job.py                     # JobStatus, JobState, AsyncJobResponse (async API)
+│   ├── templates/excel_template.py    # ExcelTemplateBuilder — determinista, sin LLM
 │   └── services/
-│       ├── document_fetcher.py        # (Fase 2) Descarga XLS/PDFs SBS/BCRP + caché local
-│       ├── pdf_processor.py           # (Fase 2) Extracción texto/tablas con PyMuPDF
-│       ├── sbs_parser.py              # (Fase 2) XLS bytes → SectorFinancialData (xlrd)
-│       ├── sector_data_service.py     # (Fase 2) Orquestador por sector (fetcher + parser)
-│       ├── llm_analyzer.py            # (Fase 3) Análisis con Gemini
-│       ├── report_generator.py        # (Fase 3) Orquestador completo (datos + LLM)
-│       └── excel_builder.py           # (Fase 3) Rellena columnas G/H con output LLM
+│       ├── document_fetcher.py        # XLS/PDFs SBS+BCRP, caché local, GCS upload
+│       ├── sbs_parser.py              # XLS bytes → SectorFinancialData (xlrd/openpyxl)
+│       ├── sector_data_service.py     # Fetch + parse + build_*_analysis()
+│       ├── drive_uploader.py          # Subida a Google Drive (service account u OAuth)
+│       ├── job_manager.py             # Jobs en memoria + historial SSE (async API)
+│       ├── llm_analyzer.py            # Gemini: context cache + retries + structured output
+│       ├── report_generator.py        # Orquestador: datos + cache + LLM + progress_callback
+│       └── excel_builder.py           # Wrapper ExcelTemplateBuilder con validación G/H
 ├── tests/
-│   ├── test_excel_template.py         # pytest: estructura + estilos del Excel (19 tests)
-│   ├── test_document_fetcher.py       # pytest: URL builders, caché, fetch mock (25 tests)
-│   ├── test_pdf_processor.py          # pytest: extracción PDF (skip si falta VC++ Runtime)
-│   ├── test_sbs_parser.py             # pytest: parser XLS (skip si faltan fixtures)
+│   ├── test_excel_template.py         # 19 tests — estructura + estilos
+│   ├── test_document_fetcher.py       # 25 tests — URL builders, caché, fetch mock
+│   ├── test_sbs_parser.py             # 34 tests — parser con fixtures XLS reales
 │   └── fixtures/
-│       ├── sample_sector_data.py      # Datos reales extraídos del Excel de referencia
-│       └── sbs/                       # XLS reales descargados (gitignore o LFS)
-│           ├── B-2201-di{año}.XLS     # Banca — Estado de Ganancias y Pérdidas
-│           ├── S-203-di{año}.XLS      # Seguros — Primas ganadas netas
-│           └── S-342-di{año}.XLS      # Seguros — Ranking de primas (participación mercado)
+│       ├── sample_sector_data.py      # Datos de referencia: BANCA_FINANCIAL, SEGUROS_FINANCIAL
+│       └── sbs/                       # XLS reales (B-2201, S-203, S-342 × 2022-2024)
 ├── scripts/
-│   ├── generate_test_template.py      # Genera output/test_template.xlsx + PASS/FAIL
-│   ├── download_sbs_fixtures.py       # Descarga XLS reales → tests/fixtures/sbs/
-│   └── inspect_sbs_xls.py            # Inspecciona estructura interna de un XLS del SBS
+│   ├── generate_test_template.py      # output/test_template.xlsx + 64 checks
+│   ├── generate_report_from_fixtures.py  # Validación end-to-end: 99/99 checks
+│   ├── authorize_drive.py             # Genera drive_token.json para OAuth local
+│   ├── download_sbs_fixtures.py       # Descarga XLS → tests/fixtures/sbs/
+│   └── inspect_sbs_xls.py            # Inspecciona estructura de un XLS del SBS
 └── output/                            # Archivos generados (gitignore)
 ```
 
 ---
 
-## Stack Técnico
+## Stack
 
 | Componente | Tecnología | Versión |
 |-----------|-----------|---------|
 | API | FastAPI + uvicorn | ≥0.115 / ≥0.30 |
 | Modelos | Pydantic v2 + pydantic-settings | ≥2.7 |
 | Excel | openpyxl | ≥3.1 |
-| HTTP client | httpx (async) | ≥0.27 |
-| PDF (Fase 2) | PyMuPDF (fitz) | ≥1.24 |
-| XLS (Fase 2) | xlrd | ≥2.0 |
-| LLM (Fase 3) | google-genai SDK | ≥1.0 |
-| GCS (Fase 3) | google-cloud-storage | ≥2.16 |
+| HTTP | httpx (async) | ≥0.27 |
+| PDF | PyMuPDF + pymupdf4llm | ≥1.24 |
+| XLS | xlrd | ≥2.0 |
+| LLM | google-genai SDK | ≥1.0 |
+| GCS | google-cloud-storage | ≥2.16 |
 | Deploy | Google Cloud Run | — |
 | Tests | pytest + respx | ≥8.0 / ≥0.21 |
-| Gestor de paquetes | **uv** | ≥0.11 |
+| Paquetes | **uv** | ≥0.11 |
 
 ---
 
 ## Setup Local
 
 ```bash
-# 1. Crear entorno virtual con uv (evita problemas de DLL con Python de Windows Store)
-uv venv
-# Windows: .venv\Scripts\activate  |  Linux/Mac: source .venv/bin/activate
-
-# 2. Instalar dependencias
+uv venv && .venv\Scripts\activate     # Windows
 uv pip install -r requirements.txt
+cp .env.example .env                  # Añadir GOOGLE_API_KEY
 
-# 3. Configurar variables de entorno
-cp .env.example .env
-# Editar .env con GOOGLE_API_KEY, GCS_BUCKET, etc.
+uv run uvicorn app.main:app --reload  # Servidor dev
 
-# 4. Correr servidor de desarrollo
-uv run uvicorn app.main:app --reload
+# Verificación rápida de cada fase:
+uv run python scripts/generate_test_template.py       # Fase 1: 64 PASS
+uv run python scripts/generate_report_from_fixtures.py # Fase 2: 99/99 PASS
+uv run pytest tests/ -v -m "not integration"          # 78 PASS (sin red)
 
-# 5. Generar plantilla de prueba (Fase 1)
-uv run python scripts/generate_test_template.py
+# Reporte completo con LLM (síncrono):
+curl -X POST "http://localhost:8000/v1/reports/generate-from-sources?use_llm=true" \
+  --output output/reporte.xlsx
 
-# 6. Descargar fixtures XLS del SBS (Fase 2 — una sola vez)
-uv run python scripts/download_sbs_fixtures.py
-
-# 7. Ejecutar tests unitarios (sin red)
-uv run pytest tests/ -v -m "not integration"
-
-# 8. Ejecutar tests de integración (requiere red + fixtures)
-uv run pytest tests/ -v -m integration
+# Reporte asíncrono (con seguimiento de progreso):
+curl -s -X POST "http://localhost:8000/v1/reports/generate-async?use_llm=true"
+# → {"job_id":"...", "status_url":"/v1/reports/.../status", ...}
+curl -N "http://localhost:8000/v1/reports/{job_id}/events"  # SSE stream
+curl "http://localhost:8000/v1/reports/{job_id}/download" --output output/reporte.xlsx
 ```
 
-> **Nota Windows:** PyMuPDF requiere el Visual C++ Redistributable 2022 x64.
-> Instalarlo con: `winget install --id Microsoft.VCRedist.2015+.x64`
-> Sin él, los tests de pdf_processor se marcan como SKIP automáticamente.
+> **Windows:** PyMuPDF requiere VC++ Redistributable 2022 x64.
+> `winget install --id Microsoft.VCRedist.2015+.x64`
 
 ---
 
 ## Variables de Entorno
 
-| Variable | Descripción | Requerida |
+| Variable | Descripción | Default |
 |---------|------------|---------|
-| `GOOGLE_API_KEY` | API key de Google AI Studio | Fase 3 |
-| `GEMINI_MODEL` | Modelo Gemini a usar | No (default: gemini-2.5-pro) |
-| `GCS_BUCKET` | Bucket GCS para cachear PDFs | Fase 3 |
-| `DEBUG` | Modo debug FastAPI | No |
-| `CACHE_DIR` | Directorio caché local para XLS/PDFs | No (default: `.cache/sbs`) |
-| `CACHE_TTL_HOURS` | TTL del caché local en horas | No (default: 24) |
-| `SBS_INTRANET_URL` | URL base del intranet SBS | No (default configurado) |
+| `GOOGLE_API_KEY` | API key de Google AI Studio | — (requerida para LLM) |
+| `GEMINI_MODEL` | Gemini Flash: web search F/I/E | `gemini-2.5-flash` |
+| `GEMINI_PRO_MODEL` | Gemini Pro: análisis documental G/H | `gemini-2.5-pro` |
+| `GCS_BUCKET` | Bucket GCS para caché en Cloud Run | — (opcional; caché local si vacío) |
+| `GOOGLE_DRIVE_FOLDER_ID` | ID de la carpeta de Drive destino | — (opcional) |
+| `GOOGLE_DRIVE_CREDENTIALS_JSON` | JSON del service account para Drive | — (requerido si Drive activo) |
+| `CACHE_DIR` | Directorio caché local | `.cache/sbs` |
+| `CACHE_TTL_HOURS` | TTL caché local | `24` |
+| `DEBUG` | Modo debug FastAPI | `false` |
+
+> Drive requiere un service account **dedicado** (`drive-uploader@...`). Las credenciales ADC del
+> runtime de Cloud Run no cubren Google Workspace APIs. Ver DEPLOY.md para el setup completo.
 
 ---
 
-## Fases de Implementación
+## Estado de Implementación
 
-### Fase 1 — Plantilla Excel (COMPLETADA ✓)
+| Fase | Estado | Descripción |
+|------|--------|-------------|
+| **1 — Plantilla Excel** | ✅ COMPLETADA | ExcelTemplateBuilder determinista, 19 tests |
+| **2 — Adquisición de Datos** | ✅ COMPLETADA | XLS SBS → Sheet 2 + rankings auto, 99/99 checks |
+| **3 — Análisis LLM** | ✅ COMPLETADA | Gemini Pro (G/H) + Flash web search (F/I/E) |
+| **4 — API Async + SSE** | ✅ COMPLETADA | Jobs en memoria, SSE progress, frontend-ready |
+| **5 — Context Caching** | ✅ COMPLETADA | PDFs subidos 1 vez, ~50% ahorro tokens PDF |
 
-**Objetivo:** Estructura del proyecto + plantilla Excel determinista.
+### Endpoints
 
-**Entregables completados:**
-- `app/templates/excel_template.py` — `ExcelTemplateBuilder`
-- `app/models/sector.py` — modelos Pydantic
-- `tests/test_excel_template.py` — 19 tests, todos PASS
-- `scripts/generate_test_template.py` — script de generación y verificación
+```
+GET  /health
+POST /v1/reports/generate                       # Fase 1: ReportData manual en body
+POST /v1/reports/generate-from-sources          # Fases 2+3: síncrono, bloquea hasta fin
+     ?sectors=Banca&sectors=Seguros             #   (default: ambos)
+     &semestre=2024-H2                          #   (default: último publicado)
+     &use_llm=true                              #   false → sin Gemini (modo Fase 2)
 
-**Verificación:**
-```bash
-uv run python scripts/generate_test_template.py   # → PASS + output/test_template.xlsx
-uv run pytest tests/test_excel_template.py -v     # → 19 PASS
+POST /v1/reports/generate-async                 # Fases 2+3: asíncrono, retorna job_id
+GET  /v1/reports/{job_id}/status                # Estado del job (polling)
+GET  /v1/reports/{job_id}/events                # Stream SSE de progreso (frontend)
+GET  /v1/reports/{job_id}/download              # Descarga el Excel cuando status=done
 ```
 
+**Lógica del parámetro `semestre`:**
+- Formato: `YYYY-H1` (mayo) o `YYYY-H2` (noviembre)
+- Default: auto-detectado por fecha (`app/core/config.get_latest_semester()`)
+  - mes < 5 → H2 del año anterior
+  - 5 ≤ mes < 11 → H1 del año actual
+  - mes ≥ 11 → H2 del año actual
+- Deriva los 3 años diciembre para el Excel: `H2 YYYY → [YYYY-2, YYYY-1, YYYY]`; `H1 YYYY → [YYYY-3, YYYY-2, YYYY-1]`
+- Selecciona la edición del IESF/REF para el análisis LLM: H1→edición 1 (mayo), H2→edición 2 (noviembre)
+
+### Flujo Fases 3–5
+
+```
+fetch_all_financial_data()          → SectorFinancialData   (XLS SBS)
+build_sector_analyses()             → SectorAnalysis base   (rankings)
+_fetch_regulatory_pdfs()            → [(nombre, bytes)]     (IESF-SBS + REF-BCRP)
+create_pdf_cache()                  → cache_name | None     (Gemini context cache)
+enrich_with_web_search()            → SectorAnalysis + F/I/E (Gemini Flash + Search)
+enrich_with_llm(cached_content_name)→ SectorAnalysis + G/H  (Gemini Pro + caché)
+delete_pdf_cache()                  →                       (cleanup)
+ExcelTemplateBuilder.to_bytes()     → bytes xlsx
+```
+
+**Modelos activos:**
+- Gemini Pro (`gemini-2.5-pro`): análisis documental PDFs → columnas G/H
+- Gemini Flash (`gemini-2.5-flash`): búsqueda web Google Search → columnas F/I/E
+
+**Context Caching:**
+Los PDFs regulatorios (IESF ~2.5MB ≈ 500K tokens) se suben una sola vez a la caché
+de Gemini antes de analizar ambos sectores. El segundo sector usa la caché sin re-subir
+los PDFs, reduciendo ~50% el consumo de tokens de PDF.
+- TTL: 10 minutos (cubre ambos sectores + pausa de 15s)
+- Fallback automático a modo inline si el modelo no soporta context caching
+
+**PDFs de contexto:**
+- IESF — `sbs.gob.pe/Portals/0/IESF-{año}-{ed}[A].pdf` (ed 1=mayo, 2=noviembre)
+- REF — `bcrp.gob.pe/docs/.../ref-{mes}-{año}.pdf` (mes=mayo/noviembre)
+
+> El REF del BCRP solo está disponible desde mayo; entre enero–abril solo se usa el IESF.
+> Ambos fetchers prueban variantes de URL; `_is_valid_pdf()` descarta respuestas HTML con 200.
+
+**Eventos SSE (`GET /v1/reports/{job_id}/events`):**
+```
+init → fetch_xls → parse_xls → fetch_pdfs → cache_pdfs
+→ llm_web_banca → llm_web_seguros
+→ llm_pdf_banca → llm_pdf_seguros
+→ build_excel → done (ó failed)
+```
+Cada evento: `data: {"step":"...", "message":"...", "progress":N, "timestamp":"..."}\n\n`
+Al reconectar, el historial completo se replica desde el inicio.
+
 ---
 
-### Fase 2 — Adquisición de Datos (COMPLETADA ✓)
+## Datos SBS — Referencia Técnica
 
-**Objetivo:** Descargar y parsear datos reales de SBS/BCRP para poblar el Excel.
-
-#### Descubrimiento clave
-Los datos del Boletín Estadístico SBS **no requieren scraping de páginas ASP.NET**.
-Están disponibles como archivos `.XLS` con URLs deterministas en `intranet2.sbs.gob.pe`:
+### URLs del Boletín Estadístico
 
 ```
 https://intranet2.sbs.gob.pe/estadistica/financiera/{año}/{mes_es}/{código}-{abrev}{año}.XLS
 ```
 
-| Código | Contenido | Sector |
-|--------|-----------|--------|
-| `B-2201` | Balance General y Estado de G&P | Banca |
-| `S-203` | Estado de Resultados por Empresa | Seguros (primas) |
-| `S-342` | Ranking de Primas por Ramos | Seguros (market share) |
+| Código | Contenido | Uso |
+|--------|-----------|-----|
+| `B-2201` | Balance General + G&P | Banca (fuente principal) |
+| `S-342` | Ranking de Primas por Ramos | Seguros — `revenue_table` (primas ganadas netas) |
+| `S-203` | Resultados por Empresa | Seguros — `profit_or_share_table` (utilidad neta del ejercicio) |
 
-**MONTH_MAP** (en `app/core/config.py`): mapea mes (1-12) → (nombre_es, abreviatura_sbs).
-Ejemplo: `5 → ("Mayo", "my")`, `12 → ("Diciembre", "di")`.
-SBS usa "Setiembre" (no "Septiembre").
+**MONTH_MAP** en `config.py`: SBS usa "Setiembre" (no "Septiembre"), abrev "se".
+El fetcher intenta Diciembre primero, fallback a Noviembre.
 
-#### Documentos PDF para Fase 3
-| Fuente | URL Base | Patrón |
-|--------|----------|--------|
-| SBS — IESF | `sbs.gob.pe/Portals/0/` | `IESF-{año}-{edición}[A].pdf` (edición 1=may, 2=nov) |
-| BCRP — REF | `bcrp.gob.pe/docs/Publicaciones/REF/` | `ref-{mes}-{año}.pdf` (mes=mayo/noviembre) |
+### Quirks del Parser (críticos)
 
-Algunos IESF tienen sufijo "A" (ej. `IESF-2024-2A.pdf`). El fetcher prueba ambas variantes.
+**B-2201** — extensión `.XLS` pero es XLSX (ZIP); detectar con magic bytes `PK\x03\x04`.
+Offsets fijos: fila 6=bancos, fila 9=INGRESOS FINANCIEROS, fila 79=RESULTADO NETO DEL EJERCICIO.
 
-#### Cobertura sectorial
-- SBS IESF: cubre **Banca, Seguros, AFP**
-- BCRP REF: cubre **sistema financiero general, mercado de capitales**
-- **Sectores no regulados** (Telecom, Retail, Belleza, etc.): datos de fixtures con fuente documentada.
-  Telecom → fuente OSIPTEL (actualización manual). Belleza → Euromonitor/memorias anuales.
+**S-342** — XLS binario real (xlrd). Hoja `P005`, filas desde 10. Montos en **Soles** → `/1000`.
+Quirks:
+1. `break` al primer "Total" (evita subtotales de ramos que sobrescriben el total de mercado)
+2. `_clean_name()` elimina anotaciones `(n)` de pie de página (ej. "Mapfre Perú (1)")
+3. "La Positiva" + "La Positiva Vida" se consolidan bajo un solo nombre (post-procesamiento)
+4. Mapfre 2022: el parser toma solo el valor principal de la tabla (diff ~547K vs referencia; documentado en `sample_sector_data.py`)
 
-#### Entregables completados
-- `app/services/document_fetcher.py` — `LocalCache`, URL builders, httpx async, stub GCS
-- `app/services/pdf_processor.py` — PyMuPDF: texto con marcadores de página + tablas
-- `app/services/sbs_parser.py` — XLS bytes → `SectorFinancialData` (xlrd)
-- `app/services/sector_data_service.py` — orquestador por sector + `fetch_all_financial_data()`
-- `app/main.py` — nuevo endpoint `POST /v1/reports/generate-from-sources`
-- `tests/test_document_fetcher.py` — 25 tests (URL builders, caché, fetch mock con respx)
-- `tests/test_sbs_parser.py` — 34 tests (helpers + parser con fixtures XLS reales)
-- `tests/test_pdf_processor.py` — 11 tests con skip automático si falta VC++ Runtime
-- `scripts/download_sbs_fixtures.py` — descarga XLS reales para activar tests del parser
-- `scripts/inspect_sbs_xls.py` — inspecciona estructura de XLS para ajustar parser
-- `tests/fixtures/sbs/` — 9 archivos XLS reales (B-2201, S-203, S-342 × años 2022-2024)
+**S-203** — XLS binario real (xlrd). Hoja `P002`. Búsqueda de fila por label (no offset fijo):
+busca "UTILIDAD" + "NETA" en columna A; extrae valores en columna `company_col + 2` (TOTAL).
+"La Positiva" consolida "LA POSITIVA" + "LA POSITIVA VIDA" sumando ambas filas.
 
-#### Hallazgos empíricos del parser (confirmados con fixtures reales)
-- **B-2201** tiene extensión `.XLS` pero es formato **XLSX (ZIP)** → requiere `openpyxl` vía `io.BytesIO()`
-- **S-203 y S-342** son **XLS binario** (Excel 97-2003) → requieren `xlrd`
-- **S-342 es la fuente correcta** para datos de Seguros (coincide con Excel de referencia). S-203 da valores post-cesión que no coinciden.
-- **S-342 montos en SOLES** (no Miles): dividir `/1000` para obtener Miles de Soles
-- Offsets confirmados B-2201: fila 6=bancos, fila 9=INGRESOS FINANCIEROS, fila 75=RESULTADO ANTES DE IMPUESTO; TOTAL = nombre_col + 2
-- Offsets confirmados S-342: hoja `P005`, filas desde 10, col 1=nombre, col 2=monto (Soles), col 4=participación (%)
-- Valores validados: BCP 2024 = 16,000,662.08 Miles S/ ✓ | Rímac 2024 = 6,208,642 Miles S/ ✓
+Si el SBS cambia el layout: `uv run python scripts/inspect_sbs_xls.py` para rediagnosticar.
 
-**Verificación:**
-```bash
-uv run pytest tests/ -v -m "not integration"     # → 92 PASS (sin red)
-uv run pytest tests/ -v -m integration           # → requiere red y fixtures
-# Probar endpoint:
-curl -X POST "http://localhost:8000/v1/reports/generate-from-sources?sectors=Banca&sectors=Seguros" \
-  --output output/reporte_real.xlsx
-```
+### Columnas Sheet 1
+
+| Col | Origen |
+|-----|--------|
+| D — Ranking Ventas | Auto desde `revenue_table` (sort 2024 desc) |
+| E — Ranking Utilidades | Banca: auto desde `profit_or_share_table`. Seguros: fixture fijo |
+| F — Competencia Futura | **Gemini Flash** + Google Search |
+| G — Retos Principales | **Gemini Pro** (IESF + REF vía context cache) |
+| H — Tendencias | **Gemini Pro** (IESF + REF vía context cache) |
+| I — Benchmark Global | **Gemini Flash** + Google Search |
+| M — Fuentes | URLs reales de los PDFs descargados |
+
+### Sheet 2 — Detalle Excel
+
+Estructura por sector (Banca y Seguros):
+- **Fila 1**: título izquierdo + título derecho + hipervínculo "Fuente: SBS" en col N (texto pequeño azul)
+- **Fila 2**: unidad de medida izquierda y derecha ("Valor nominal (Miles Soles)")
+- **Fila 3**: encabezados de tabla (fill azul oscuro `#0A29CD`, fuente blanca)
+- **Filas 4+**: datos de empresas — hasta 8 por tabla; columna F/M = sparkline (inyectado vía XML)
+
+Ambas tablas (izquierda y derecha) usan formato `#,##0` (Miles Soles enteros).
+- **Banca izq.**: Ingresos Financieros (B-2201 fila 9)
+- **Banca der.**: Utilidad Neta del Ejercicio — RESULTADO NETO DEL EJERCICIO (B-2201 fila 79)
+- **Seguros izq.**: Primas Ganadas Netas (S-342)
+- **Seguros der.**: Utilidad Neta del Ejercicio (S-203 P002)
 
 ---
 
-### Fase 3 — Análisis LLM con Gemini (PENDIENTE)
+## Comportamiento LLM en Producción
 
-**Objetivo:** Rellenar columnas G (3 Retos Principales) y H (Tendencias) con Gemini.
-
-**Modelo recomendado (Abril 2026):**
-
-| Modelo | Context | Uso |
-|--------|---------|-----|
-| **gemini-2.5-pro** | 1M tokens | Análisis profundo, máxima calidad |
-| **gemini-2.0-flash** | 1M tokens | Iteración y desarrollo, costo reducido |
-
-Un PDF de ~100 páginas ≈ 25,800 tokens → cabe completo en 1M context.
-**No se necesita chunking ni RAG para estos documentos.**
-
-**Estrategia de análisis:**
-1. Descargar PDF via `document_fetcher.download_pdf()` (ya implementado en Fase 2)
-2. Subir a **Gemini File API** (hasta 50MB / 1000 páginas)
-   - Alternativa: pasar URL pública directamente (disponible en gemini-2.5-flash+)
-3. Usar **Structured Output (JSON Schema)** para extraer `retos_principales` + `tendencias`
-4. Activar **Context Caching** si el mismo PDF se analiza múltiples veces (~75% reducción costo)
-5. Para sectores no cubiertos (Telecom, Retail, etc.): usar **Gemini con búsqueda Google** integrada
-
-**Prompts base:**
-```
-Analiza el siguiente documento (Informe de Estabilidad del Sistema Financiero - SBS/BCRP)
-y extrae para el sector bancario peruano:
-1. Los 3 principales retos/desafíos actuales (con fuente y página)
-2. Las principales tendencias que están cambiando el sector
-
-Formato de salida: JSON con campos "retos_principales" y "tendencias".
-```
-
-**SDK a usar:**
-```python
-from google import genai
-client = genai.Client(api_key=settings.google_api_key)
-```
-> Usar `google-genai` (SDK unificado), NO `google-generativeai` (deprecated).
-
-**Archivos a crear:**
-- `app/services/llm_analyzer.py` — cliente Gemini + prompts estructurados por sector
-- `app/services/report_generator.py` — orquestador completo: datos financieros + LLM + Excel
-- `app/services/excel_builder.py` — rellena columnas G/H del template con output LLM
-- Activar `google-genai` y `google-cloud-storage` en `requirements.txt`
-- Activar GCS upload en `document_fetcher._upload_to_gcs()` (stub actual)
-
-**Endpoint final (sustituye generate-from-sources):**
-```python
-POST /v1/reports/generate-from-sources?periodo=2025-11&sectors=Banca&sectors=Seguros
-```
+- **Context Cache**: los PDFs se suben UNA VEZ a la caché de Gemini antes del primer sector; el segundo sector los referencia sin re-subir (~50% ahorro en tokens de PDF)
+- **Fallback inline**: si el modelo no soporta context caching, se usa `Part.from_bytes()` por sector
+- **Web search**: Gemini Flash con grounding → no usa response_schema (incompatible); el output se parsea con secciones `### NOMBRE`
+- **Retries Pro**: 5 intentos, backoff exponencial desde 10s (cubre spikes 503/429)
+- **Retries Flash**: 3 intentos, backoff exponencial desde 5s
+- **Pausa entre sectores**: 15s (Pro) / 5s (Flash) para no saturar la API
+- **Degradación graceful**: si LLM falla tras reintentos, las columnas afectadas quedan vacías; el Excel se genera igual
+- **SSE polling**: el stream SSE usa polling de historial a 500ms; reconexión segura (replay completo)
+- **GCS_BUCKET vacío**: caché local `.cache/sbs/` con TTL 24h. En Cloud Run, configurar GCS para caché compartida entre instancias.
 
 ---
 
-## Decisiones de Diseño
+## Mejoras Identificadas
 
-1. **ExcelTemplateBuilder separado de los servicios de datos** — la plantilla es determinista
-   y no depende de LLM. Facilita testing y cambios de formato independientes del análisis.
+### Alta prioridad
 
-2. **Modelos Pydantic en `app/models/`** — single source of truth para la estructura de datos.
-   El mismo modelo se usa para la API, el template builder y los tests.
+1. **BCRP REF false-positive en fetcher** — `find_latest_bcrp_ref()` usa HEAD/GET; el servidor BCRP devuelve 200 con HTML para URLs inexistentes. Mitigado con `_is_valid_pdf()` en `report_generator.py`, pero el fix correcto es verificar `Content-Type: application/pdf` en la respuesta HEAD antes de cachear.
 
-3. **No chunking de PDFs** — los modelos Gemini 2.5 Pro y 2.0 Flash tienen 1M tokens de
-   contexto. Un PDF de 100 páginas usa ~25K tokens. Se envía el documento completo.
+2. **Tests para Fase 3** — `llm_analyzer.py`, `report_generator.py`, `excel_builder.py`, `job_manager.py` no tienen tests. Añadir mocks de `google.genai` para cubrir: structured output correcto, manejo de 503, degradación sin PDFs, context caching fallback, eventos SSE.
 
-4. **Sheet 2 sin LLM** — los datos financieros de Banca y Seguros vienen directamente del
-   Boletín Estadístico SBS (XLS en `intranet2.sbs.gob.pe`), no del análisis de PDFs.
-   Los PDFs (IESF, REF) solo se usan para alimentar el LLM en Fase 3.
+### Media prioridad
 
-5. **XLS vs XLSX mixto** — B-2201 tiene extensión `.XLS` pero es XLSX (ZIP). S-203/S-342 son
-   XLS binario genuino. Se detecta el formato por magic bytes (`b"PK\x03\x04"` = XLSX) y se
-   usa `openpyxl` vía `BytesIO` para XLSX o `xlrd` para XLS binario.
+4. **JobManager multi-instancia** — El almacenamiento en-memory no se comparte entre workers de uvicorn. Para producción multi-instancia usar Redis pub/sub como backend del `job_manager`.
 
-6. **Caché local en desarrollo** — cuando `GCS_BUCKET` está vacío, `LocalCache` persiste
-   los XLS/PDFs en `.cache/sbs/` con TTL configurable. Mismo comportamiento en prod pero
-   con GCS como capa de persistencia.
+5. **Seguros ranking_utilidades desde XLS** — La columna E de Seguros (Sheet 1) actualmente viene de Gemini Flash web search. El S-203 ya se usa para `profit_or_share_table` en Sheet 2; evaluar derivar el ranking E directamente de ese dato sin depender de búsqueda web.
 
-7. **Sectores no regulados como fixtures** — Telecom (OSIPTEL), Belleza (Euromonitor) y
-   otros sectores sin fuente machine-readable estable devuelven datos de fixtures con la
-   fuente documentada. Diseñados para ser reemplazados en fases futuras.
+6. **test_download_pdf_real desactualizado** — El test de integración usa `build_sbs_iesf_url(2024, 2)` directamente; la URL real es `IESF-2024-2A.pdf` (con sufijo A). Actualizar para usar `find_latest_sbs_iesf()`.
 
-8. **Colores de sector en la plantilla** — están hardcodeados en `SECTOR_COLORS` para
-   garantizar consistencia visual. El color de "Seguros" usa RGB aproximado al theme
-   original (theme 6 del Office default ≈ `FF70AD47`).
+7. **Fallback a REF del año anterior** — Entre enero y abril el REF más reciente es del año anterior. `find_latest_bcrp_ref()` ya retrocede años, pero el log muestra que la búsqueda termina encontrando HTML. Añadir test de integración que verifique qué PDF real se usa.
 
-9. **FastAPI en Cloud Run** — sin estado. Cada request es independiente. Los PDFs/XLS se
-   cachean en GCS para evitar downloads repetidos en producción.
+### Baja prioridad
+
+8. **Caché de análisis LLM** — Si el mismo par (sector + versión de PDF) ya fue analizado, devolver resultado cacheado sin re-llamar a Gemini.
+
+9. **Parámetro `periodo`** — Añadir parámetro de mes/año explícito (ej. `2025-11`) sin inferir desde "el más reciente".
+
+10. **Logging estructurado** — Cambiar a JSON logs para Cloud Logging (facilita alertas y dashboards en GCP).
 
 ---
 
-## Deploy en Google Cloud Run
+## Deploy en Cloud Run
 
-```bash
-# Build y push de imagen
-gcloud builds submit --tag gcr.io/{PROJECT_ID}/reporte-sector
+**Proyecto:** `automatizacion-cliente` · **Región:** `us-east1`  
+**URL:** `https://reporte-sector-421322092403.us-east1.run.app`
 
-# Deploy
-gcloud run deploy reporte-sector \
-  --image gcr.io/{PROJECT_ID}/reporte-sector \
-  --platform managed \
-  --region us-central1 \
-  --set-env-vars GOOGLE_API_KEY={KEY},GCS_BUCKET={BUCKET}
+```powershell
+# Deploy / redeploy (mantiene env vars y secretos existentes)
+gcloud run deploy reporte-sector --source . --region us-east1
+
+# Secretos activos (siempre pasar TODOS juntos con --set-secrets)
+# GOOGLE_API_KEY         → Secret Manager: google-api-key
+# GOOGLE_DRIVE_CREDENTIALS_JSON → Secret Manager: drive-sa-key
+
+# Drive: carpeta configurada
+# GOOGLE_DRIVE_FOLDER_ID = 1kk-AK274iFCRsDEAfL3cdLE-h2LJkjzb
+# SA: drive-uploader@automatizacion-cliente.iam.gserviceaccount.com
+#     miembro de la Unidad Compartida "PROYECTOS CLIENTES" con rol Gestor de contenido
 ```
 
----
+Ver `DEPLOY.md` para la guía completa paso a paso.
 
-## Notas Adicionales
-
-- Los informes SBS y BCRP se publican **en mayo y noviembre** de cada año.
-- El Boletín Estadístico SBS (`intranet2.sbs.gob.pe`) se actualiza mensualmente.
-  Los datos de Diciembre de cada año son el snapshot anual que se usa como referencia.
-- Para sectores no regulados por SBS/BCRP: OSIPTEL (telecom), Cámara de Comercio,
-  INEI, reportes de consultoras (EY, Deloitte, Euromonitor).
-- El parser XLS (`sbs_parser.py`) usa offsets fijos confirmados empíricamente con los fixtures
-  reales. Si el SBS cambia el layout, ejecutar `scripts/inspect_sbs_xls.py` para rediagnosticar
-  y actualizar las constantes `_B2201_*` / `_S342_*` en el parser.
+> Sin `GCS_BUCKET`, cada instancia de Cloud Run tiene caché independiente → re-downloads en frío.  
+> Con `max-instances 1` (configuración actual) no es problema.

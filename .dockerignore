@@ -1,0 +1,39 @@
+# Control de versiones
+.git/
+.gitignore
+
+# Entornos virtuales
+.venv/
+venv/
+
+# Caché local (se regenera en runtime)
+.cache/
+
+# Variables de entorno locales
+.env
+
+# Archivos de salida
+output/
+
+# Tests y scripts de desarrollo
+tests/
+scripts/
+
+# Documentación
+*.md
+FLUJO.md
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

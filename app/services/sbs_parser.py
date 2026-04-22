@@ -11,19 +11,21 @@ Fuentes y formatos confirmados empíricamente (Diciembre 2024):
   - Fila 6 : nombres de bancos en columnas (cada 4 cols, TOTAL = nombre_col + 2)
   - Fila 7 : subheaders MN / ME / TOTAL
   - Fila 9 : INGRESOS FINANCIEROS  → revenue
-  - Fila 75: RESULTADO ANTES DE IMPUESTO A LA RENTA → profit
+  - Fila 79: RESULTADO NETO DEL EJERCICIO → profit (utilidad neta)
 
 • S-203   XLS binario (Excel 97-2003) → xlrd
   Hoja 'P002' = Estado de Resultados por Empresa
-  - Fila 5 : nombres de aseguradoras en columnas (TOTAL = nombre_col + 2)
-  - Fila 17: PRIMAS GANADAS NETAS → revenue alternativo (En Miles de Soles)
+  - Fila 4 : nombres de aseguradoras en columnas (0-indexed; TOTAL = nombre_col + 2)
+  - Fila 5 : subheaders MN / ME / TOTAL
+  - Fila 16: PRIMAS GANADAS NETAS (0-indexed, En Miles de Soles)
+  - Fila ~54-55: UTILIDAD (PERDIDA) NETA DEL EJERCICIO (varía por año; se busca por etiqueta)
 
 • S-342   XLS binario (Excel 97-2003) → xlrd
   Hoja 'P005' = Ranking de Primas de Seguros Netas por Ramos
   - Filas 10+: col 0=rank, col 1=nombre, col 2=monto (Soles), col 4=participación (%)
   - Fila 28  : col 1='Total', col 2=total mercado (Soles)
   Nota: los montos de S-342 están en SOLES (no Miles); dividir /1000 para Miles.
-  Usamos S-342 como fuente de datos de seguros (coincide con el Excel de referencia).
+  Usamos S-342 para revenue_table y S-203 para profit_or_share_table (utilidad neta).
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Requiere: openpyxl>=3.1 (ya instalado), xlrd>=2.0
@@ -63,7 +65,7 @@ _B2201_SHEET = "2"
 _B2201_BANK_ROW = 6    # Fila con nombres de bancos (1-indexed)
 _B2201_SUB_ROW = 7     # Fila MN/ME/TOTAL
 _B2201_REVENUE_ROW = 9  # INGRESOS FINANCIEROS
-_B2201_PROFIT_ROW = 75  # RESULTADO ANTES DE IMPUESTO A LA RENTA
+_B2201_PROFIT_ROW = 79  # RESULTADO NETO DEL EJERCICIO
 _B2201_TOTAL_OFFSET = 2  # total_col = bank_name_col + 2 (0-indexed cols)
 
 # Palabras que identifican filas de totales del sistema (a excluir)
@@ -89,6 +91,10 @@ _S203_SHEET = "P002"
 _S203_COMPANY_ROW = 4   # Fila con nombres de aseguradoras (0-indexed)
 _S203_PRIMAS_ROW = 16   # PRIMAS GANADAS NETAS (0-indexed)
 _S203_TOTAL_OFFSET = 2  # total_col = company_name_col + 2
+# Etiqueta de la fila de utilidad neta (buscada por texto, el índice varía por año)
+_S203_UTILIDAD_LABEL = "UTILIDAD"
+_S203_NETA_LABEL = "NETA"
+_S203_ACCION_LABEL = "ACCI"  # Excluye "UTILIDAD POR ACCIÓN"
 
 # ---------------------------------------------------------------------------
 # Detección de formato
@@ -116,9 +122,19 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
+import re as _re
+
 def _clean_name(value: Any) -> str:
-    """Limpia y normaliza un nombre de empresa/banco."""
-    return str(value or "").strip().replace("\n", " ")
+    """Limpia y normaliza un nombre de empresa/banco.
+
+    - Elimina espacios al inicio/fin y saltos de línea.
+    - Elimina anotaciones de pie de página del SBS como '(1)', '(2)' al final del nombre.
+      Ejemplo: 'Mapfre Perú (1)' → 'Mapfre Perú'
+    """
+    name = str(value or "").strip().replace("\n", " ")
+    # Remover anotaciones tipo " (n)" o " (nn)" al final (notas al pie del SBS)
+    name = _re.sub(r'\s*\(\d+\)\s*$', '', name).strip()
+    return name
 
 
 # ---------------------------------------------------------------------------
@@ -240,12 +256,12 @@ def parse_banca_financial_data(
         reverse=True,
     )[:max_banks]
 
+    years = sorted(xls_by_year.keys())
+
     revenue_table = [
         FinancialEntry(
             name=b,
-            year_2022=revenue_by_bank[b].get(2022),
-            year_2023=revenue_by_bank[b].get(2023),
-            year_2024=revenue_by_bank[b].get(2024),
+            values={yr: revenue_by_bank[b].get(yr) for yr in years},
         )
         for b in top_banks
     ]
@@ -260,20 +276,19 @@ def parse_banca_financial_data(
     profit_table = [
         FinancialEntry(
             name=b,
-            year_2022=profit_by_bank[b].get(2022),
-            year_2023=profit_by_bank[b].get(2023),
-            year_2024=profit_by_bank[b].get(2024),
+            values={yr: profit_by_bank[b].get(yr) for yr in years},
         )
         for b in top_profit_banks
     ]
 
     return SectorFinancialData(
         sector_name="Banca",
+        years=years,
         revenue_table=revenue_table,
         profit_or_share_table=profit_table,
         left_unit="Valor nominal (Miles Soles)",
         right_unit="Valor nominal (Miles Soles)",
-        right_table_label="Utilidad previa a impuestos",
+        right_table_label="Utilidad Neta del Ejercicio",
         source_url=_SBS_BANCA_SOURCE,
     )
 
@@ -311,12 +326,15 @@ def _parse_s342(
         monto_raw = ws.cell_value(ri, _S342_COL_MONTO)
         part_raw = ws.cell_value(ri, _S342_COL_PART)
 
-        # Fila de total del mercado
+        # Fila de total del mercado — el S-342 tiene múltiples secciones (ramos generales,
+        # ramos de vida, etc.) cada una con su propio 'Total'. La primera fila 'Total'
+        # es el total consolidado del mercado asegurador; las siguientes son subtotales.
+        # Se hace break para no sobreescribir el total correcto.
         if name.lower() == _S342_TOTAL_LABEL:
             monto_val = _to_float(monto_raw)
             if monto_val is not None:
                 total_mercado = monto_val / _S342_MONTO_DIV
-            continue
+            break  # Stop at the grand total row; ignore subsequent ramo-level subtotals
 
         monto = _to_float(monto_raw)
         part = _to_float(part_raw)
@@ -330,33 +348,87 @@ def _parse_s342(
     return primas[:max_companies], participaciones[:max_companies], total_mercado
 
 
+def _parse_s203_utilidad(
+    xls_bytes: bytes,
+    *,
+    max_companies: int = 20,
+) -> list[tuple[str, float]]:
+    """Parsea S-203 P002 → [(nombre, utilidad_neta_miles_soles)] ordenado desc.
+
+    La fila de 'UTILIDAD NETA DEL EJERCICIO' se localiza por etiqueta porque
+    su índice varía entre años (ej. fila 54 en 2022, fila 55 en 2023-2024).
+    Los valores ya están en Miles de Soles (el SBS los reporta así en S-203).
+    """
+    book = xlrd.open_workbook(file_contents=xls_bytes)
+    ws = book.sheet_by_name(_S203_SHEET)
+
+    # Buscar fila de utilidad neta por etiqueta
+    utilidad_row: int | None = None
+    for ri in range(ws.nrows):
+        label = str(ws.cell_value(ri, 0)).upper().strip()
+        if (
+            _S203_UTILIDAD_LABEL in label
+            and _S203_NETA_LABEL in label
+            and _S203_ACCION_LABEL not in label
+        ):
+            utilidad_row = ri
+            break
+
+    if utilidad_row is None:
+        logger.warning(
+            "S-203: no se encontró fila 'UTILIDAD NETA DEL EJERCICIO' en hoja %s",
+            _S203_SHEET,
+        )
+        return []
+
+    logger.debug("S-203: utilidad neta en fila %d", utilidad_row)
+
+    results: list[tuple[str, float]] = []
+    for ci in range(ws.ncols):
+        name_raw = ws.cell_value(_S203_COMPANY_ROW, ci)
+        name = _clean_name(name_raw)
+        if not name or name.lower() == "concepto":
+            continue
+        if "total" in name.lower():
+            continue
+        total_ci = ci + _S203_TOTAL_OFFSET
+        if total_ci >= ws.ncols:
+            continue
+        val = _to_float(ws.cell_value(utilidad_row, total_ci))
+        if val is not None:
+            results.append((name, val))
+
+    results.sort(key=lambda x: x[1], reverse=True)
+    return results[:max_companies]
+
+
 def parse_seguros_financial_data(
     income_xls_by_year: dict[int, bytes],
     ranking_xls_by_year: dict[int, bytes],
     *,
     max_companies: int = 8,
 ) -> SectorFinancialData:
-    """Parsea S-342 (ranking de primas) → SectorFinancialData para Seguros.
+    """Parsea S-342 (ranking de primas) y S-203 (utilidad neta) → SectorFinancialData para Seguros.
 
-    Los datos de revenue y participación de mercado provienen de S-342,
-    que coincide con el Excel de referencia del proyecto.
-    El parámetro income_xls_by_year (S-203) se acepta por compatibilidad
-    pero no se usa actualmente (S-342 ya tiene los montos correctos).
+    - revenue_table: primas ganadas netas por empresa, desde S-342.
+    - profit_or_share_table: utilidad neta del ejercicio por empresa, desde S-203.
+    - market_total: total del mercado asegurador (primas), desde S-342.
 
     Args:
-        income_xls_by_year: {año: bytes} del S-203 (reservado para uso futuro).
-        ranking_xls_by_year: {año: bytes} del S-342 (fuente principal).
-        max_companies: Número máximo de compañías a incluir.
+        income_xls_by_year: {año: bytes} del S-203 (Estado de Resultados por Empresa).
+        ranking_xls_by_year: {año: bytes} del S-342 (Ranking de Primas).
+        max_companies: Número máximo de compañías a incluir en cada tabla.
 
     Returns:
         SectorFinancialData con revenue_table, profit_or_share_table y market_total.
     """
     revenue_by_company: dict[str, dict[int, float | None]] = {}
-    share_by_company: dict[str, dict[int, float | None]] = {}
+    profit_by_company: dict[str, dict[int, float | None]] = {}
     market_totals: dict[str, float] = {}
 
     sort_year = max(ranking_xls_by_year) if ranking_xls_by_year else 2024
 
+    # --- S-342: revenue (primas ganadas netas) y market_total ---
     for year, xls_bytes in sorted(ranking_xls_by_year.items()):
         if _is_xlsx(xls_bytes):
             logger.warning(
@@ -366,14 +438,12 @@ def parse_seguros_financial_data(
             )
             continue
         try:
-            primas, participaciones, total = _parse_s342(
+            primas, _participaciones, total = _parse_s342(
                 xls_bytes, max_companies=max_companies + 5  # margen para filtrar
             )
 
             for name, val in primas:
                 revenue_by_company.setdefault(name, {})[year] = val
-            for name, val in participaciones:
-                share_by_company.setdefault(name, {})[year] = val
             if total is not None:
                 market_totals[str(year)] = total
 
@@ -386,6 +456,49 @@ def parse_seguros_financial_data(
         except Exception:
             logger.exception("Error parseando S-342 para año %d", year)
 
+    # --- S-203: profit (utilidad neta del ejercicio) ---
+    profit_sort_year = max(income_xls_by_year) if income_xls_by_year else sort_year
+    for year, xls_bytes in sorted(income_xls_by_year.items()):
+        if _is_xlsx(xls_bytes):
+            logger.warning(
+                "S-203 año %d: formato XLSX inesperado (se esperaba XLS binario).",
+                year,
+            )
+            continue
+        try:
+            utilidad_list = _parse_s203_utilidad(
+                xls_bytes, max_companies=max_companies + 10
+            )
+            for name, val in utilidad_list:
+                profit_by_company.setdefault(name, {})[year] = val
+            logger.debug(
+                "S-203 año %d: %d empresas con utilidad neta",
+                year,
+                len(utilidad_list),
+            )
+        except Exception:
+            logger.exception("Error parseando S-203 para año %d", year)
+
+    # Consolidar "La Positiva" + "La Positiva Vida" bajo "La Positiva"
+    # (mismo criterio que en revenue_table desde S-342).
+    _LP_VIDA = "La Positiva Vida"
+    _LP_MAIN = "La Positiva"
+
+    def _consolidate(table: dict[str, dict[int, float | None]], vida_key: str, main_key: str) -> None:
+        vida_variants = [k for k in table if k.upper() == vida_key.upper()]
+        main_variants = [k for k in table if k.upper() == main_key.upper()]
+        if not vida_variants or not main_variants:
+            return
+        vida_k, main_k = vida_variants[0], main_variants[0]
+        for year in set(table[vida_k]) | set(table[main_k]):
+            vida_val = table[vida_k].get(year)
+            if vida_val is not None:
+                table[main_k][year] = (table[main_k].get(year) or 0.0) + vida_val
+        del table[vida_k]
+
+    _consolidate(revenue_by_company, _LP_VIDA, _LP_MAIN)
+    _consolidate(profit_by_company, _LP_VIDA, _LP_MAIN)
+
     # Tomar top N por monto del año de referencia
     top_revenue = sorted(
         revenue_by_company,
@@ -393,39 +506,38 @@ def parse_seguros_financial_data(
         reverse=True,
     )[:max_companies]
 
-    top_share = sorted(
-        share_by_company,
-        key=lambda c: share_by_company[c].get(sort_year) or 0,
+    top_profit = sorted(
+        profit_by_company,
+        key=lambda c: profit_by_company[c].get(profit_sort_year) or 0,
         reverse=True,
     )[:max_companies]
+
+    years = sorted(set(ranking_xls_by_year.keys()) | set(income_xls_by_year.keys()))
 
     revenue_table = [
         FinancialEntry(
             name=c,
-            year_2022=revenue_by_company[c].get(2022),
-            year_2023=revenue_by_company[c].get(2023),
-            year_2024=revenue_by_company[c].get(2024),
+            values={yr: revenue_by_company[c].get(yr) for yr in years},
         )
         for c in top_revenue
     ]
 
-    share_table = [
+    profit_table = [
         FinancialEntry(
             name=c,
-            year_2022=share_by_company[c].get(2022),
-            year_2023=share_by_company[c].get(2023),
-            year_2024=share_by_company[c].get(2024),
+            values={yr: profit_by_company[c].get(yr) for yr in years},
         )
-        for c in top_share
+        for c in top_profit
     ]
 
     return SectorFinancialData(
         sector_name="Seguros",
+        years=years,
         revenue_table=revenue_table,
-        profit_or_share_table=share_table,
-        market_total=market_totals or None,
+        profit_or_share_table=profit_table,
+        market_total={yr: market_totals[str(yr)] for yr in years if str(yr) in market_totals} or None,
         left_unit="Valor nominal (Miles Soles)",
-        right_unit="Participación de Mercado",
-        right_table_label="Participación de Mercado",
+        right_unit="Valor nominal (Miles Soles)",
+        right_table_label="Utilidad Neta del Ejercicio",
         source_url=_SBS_SEGUROS_SOURCE,
     )

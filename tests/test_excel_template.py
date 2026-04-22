@@ -100,36 +100,20 @@ class TestSectorSheet:
 
     def test_sector_rows_are_present(self, workbook):
         ws = workbook["Sector"]
-        sector_names = [ws.cell(row, 1).value for row in range(2, 10) if ws.cell(row, 1).value]
-        expected = [
-            "Banca", "Seguros", "Telecomunicaciones", "Retail PE",
-            "Belleza", "Consumo Masivo", "Laboratorios", "Educación",
-        ]
-        assert sector_names == expected
+        sector_names = [ws.cell(row, 1).value for row in range(2, 4) if ws.cell(row, 1).value]
+        assert sector_names == ["Banca", "Seguros"]
 
     def test_sector_colors(self, workbook):
         ws = workbook["Sector"]
-        # (row, expected_fill_rgb or None)
+        # (row, expected_fill_rgb)
         color_checks = [
             (3, "FF70AD47"),   # Seguros — verde
-            (4, "FFD0E0E3"),   # Telecomunicaciones — azul claro
-            (5, "FF93C47D"),   # Retail PE — verde claro
-            (6, "FFC27BA0"),   # Belleza — rosa
-            (9, "FFE69138"),   # Educación — naranja
         ]
         for row, expected_rgb in color_checks:
             cell = ws[f"A{row}"]
             assert cell.fill.fgColor.rgb == expected_rgb, (
                 f"Row {row} ({cell.value}) fill: expected {expected_rgb}, "
                 f"got {cell.fill.fgColor.rgb}"
-            )
-
-    def test_sectors_without_fill(self, workbook):
-        ws = workbook["Sector"]
-        for row in (7, 8):  # Consumo Masivo, Laboratorios
-            cell = ws[f"A{row}"]
-            assert cell.fill.fill_type in (None, "none", "patternType"), (
-                f"Row {row} ({cell.value}) should have no fill"
             )
 
     def test_glosario_section_exists(self, workbook):
@@ -158,7 +142,7 @@ class TestDetalleSheet:
         ws = workbook["Detalle Excel"]
         assert ws["B1"].value == "Banca: Ingresos Financieros (BM00101 - Hoja 2)"
         assert ws["B1"].font.bold is True
-        assert ws["I1"].value == "Banca: Utilidad previa a impuestos ( RESULTADO ANTES DE IMPUESTO A LA RENTA )"
+        assert ws["I1"].value == "Banca: Utilidad Neta del Ejercicio ( RESULTADO NETO DEL EJERCICIO )"
         assert ws["I1"].font.bold is True
 
     def test_banca_data_rows(self, workbook):
@@ -166,9 +150,9 @@ class TestDetalleSheet:
         # Fila 4 debería ser BCP (primera empresa de la tabla izquierda)
         assert ws["B4"].value == "Banco de Crédito del Perú"
         assert ws["E4"].value == pytest.approx(16000662.08, rel=1e-3)
-        # Tabla derecha: BCP utilidades
+        # Tabla derecha: BCP utilidad neta (RESULTADO NETO)
         assert ws["I4"].value == "Banco de Crédito del Perú"
-        assert ws["L4"].value == pytest.approx(6939815.0, rel=1e-3)
+        assert ws["L4"].value == pytest.approx(5216692.19, rel=1e-3)
 
     def test_seguros_section_exists(self, workbook):
         ws = workbook["Detalle Excel"]
@@ -182,29 +166,57 @@ class TestDetalleSheet:
                     break
         assert found, "Seguros section header not found in Sheet 2"
 
-    def test_telecom_section_exists(self, workbook):
-        ws = workbook["Detalle Excel"]
-        found = any(
-            cell.value == "Telecomunicaciones: Ingresos Financieros"
-            for row in ws.iter_rows()
-            for cell in row
-        )
-        assert found, "Telecomunicaciones section not found in Sheet 2"
-
-    def test_belleza_section_exists(self, workbook):
-        ws = workbook["Detalle Excel"]
-        found = any(
-            cell.value == "Sector: Belleza"
-            for row in ws.iter_rows()
-            for cell in row
-        )
-        assert found, "Belleza section not found in Sheet 2"
-
     def test_seguros_merged_cells(self, workbook):
         ws = workbook["Detalle Excel"]
         merged = [str(mc) for mc in ws.merged_cells.ranges]
         # Debe haber celdas combinadas para Seguros
         assert len(merged) > 0, "Should have merged cells in Sheet 2"
+
+    def test_table_header_fill_color(self, workbook):
+        """Headers de columna en Sheet 2 deben tener fondo azul oscuro FF0A29CD."""
+        ws = workbook["Detalle Excel"]
+        # Row 3 = encabezados de tabla Banca (Nombre, fechas, Graph)
+        for col in ("B", "C", "D", "E", "F"):
+            cell = ws[f"{col}3"]
+            assert cell.fill.fill_type == "solid", f"[{col}3] debe tener fill sólido"
+            assert cell.fill.fgColor.rgb == "FF0A29CD", (
+                f"[{col}3] fill color debe ser FF0A29CD (azul), got {cell.fill.fgColor.rgb}"
+            )
+            assert cell.font.color.rgb == "FFFFFFFF", (
+                f"[{col}3] font color debe ser blanco FFFFFFFF"
+            )
+
+    def test_numeric_format_miles_soles(self, workbook):
+        """Celdas de Miles Soles deben tener formato #,##0."""
+        ws = workbook["Detalle Excel"]
+        # Fila 4 = primera empresa Banca; columnas C, D, E = años 2022, 2023, 2024
+        for col in ("C", "D", "E"):
+            cell = ws[f"{col}4"]
+            assert cell.number_format == "#,##0", (
+                f"[{col}4] number_format debe ser '#,##0', got {repr(cell.number_format)}"
+            )
+
+    def test_seguros_utilidad_neta_format(self, workbook):
+        """Celdas de utilidad neta en Seguros deben tener formato #,##0 (Miles Soles)."""
+        ws = workbook["Detalle Excel"]
+        seguros_title_row = None
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value == "Seguros: Ingresos Financieros":
+                    seguros_title_row = cell.row
+                    break
+            if seguros_title_row:
+                break
+        assert seguros_title_row is not None, "No se encontró sección Seguros"
+
+        # r_header = seguros_title_row + 2; datos empiezan en r_header + 1
+        data_start = seguros_title_row + 3
+        # Columnas J, K, L = utilidad neta (tabla derecha) — formato Miles Soles
+        for col in ("J", "K", "L"):
+            cell = ws[f"{col}{data_start}"]
+            assert cell.number_format == "#,##0", (
+                f"[{col}{data_start}] number_format debe ser '#,##0', got {repr(cell.number_format)}"
+            )
 
 
 # ---------------------------------------------------------------------------

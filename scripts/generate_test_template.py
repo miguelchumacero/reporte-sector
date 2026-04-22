@@ -106,12 +106,8 @@ def main():
     print("\n=== Sheet 1: Sector — Colores de sector ===")
 
     sector_rows = {
-        "Banca":              (2, "FF0000FF", "FFFFFFFF"),
-        "Seguros":            (3, "FF70AD47", None),
-        "Telecomunicaciones": (4, "FFD0E0E3", None),
-        "Retail PE":          (5, "FF93C47D", None),
-        "Belleza":            (6, "FFC27BA0", None),
-        "Educación":          (9, "FFE69138", None),
+        "Banca":   (2, "FF0000FF", "FFFFFFFF"),
+        "Seguros": (3, "FF70AD47", None),
     }
     for sector_name, (row, expected_fill, expected_font) in sector_rows.items():
         cell = ws1[f"A{row}"]
@@ -134,16 +130,6 @@ def main():
                 f"actual: {actual_font}",
             ))
 
-    # Sin fill para Consumo Masivo y Laboratorios
-    for row, name in [(7, "Consumo Masivo"), (8, "Laboratorios")]:
-        cell = ws1[f"A{row}"]
-        has_no_fill = cell.fill.fill_type in (None, "none")
-        results.append(check(
-            f"A{row} ({name}) sin fill de color",
-            has_no_fill,
-            f"actual fill_type: {cell.fill.fill_type}",
-        ))
-
     print("\n=== Sheet 2: Detalle Excel — Anchos de columna ===")
 
     for col_letter, expected_width in DETAIL_COLUMN_WIDTHS.items():
@@ -162,8 +148,6 @@ def main():
         "Banca: Ingresos Financieros (BM00101 - Hoja 2)",
         "Banca: Utilidad previa a impuestos ( RESULTADO ANTES DE IMPUESTO A LA RENTA )",
         "Seguros: Ingresos Financieros",
-        "Telecomunicaciones: Ingresos Financieros",
-        "Sector: Belleza",
     ]:
         results.append(check(
             f"Sección '{expected_header[:50]}' presente",

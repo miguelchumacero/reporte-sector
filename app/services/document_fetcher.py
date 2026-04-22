@@ -97,13 +97,38 @@ def _get_default_cache() -> LocalCache:
 # ---------------------------------------------------------------------------
 
 
-async def _upload_to_gcs(key: str, data: bytes) -> None:  # noqa: ARG001
-    """Sube el archivo a GCS en producción. En local, es un no-op."""
+async def _upload_to_gcs(key: str, data: bytes) -> None:
+    """Sube el archivo a GCS en producción. En local (GCS_BUCKET vacío), es un no-op.
+
+    Usa google-cloud-storage con Application Default Credentials (ADC).
+    En Cloud Run las credenciales se inyectan automáticamente.
+    En desarrollo local requiere GOOGLE_APPLICATION_CREDENTIALS o ``gcloud auth``.
+    """
     if not settings.gcs_bucket:
         logger.debug("GCS_BUCKET no configurado; omitiendo upload de %s", key)
         return
-    # Fase 3: usar google-cloud-storage aquí
-    raise NotImplementedError("GCS upload pendiente para Fase 3")
+
+    blob_name = f"{settings.gcs_pdf_prefix}{key}"
+
+    def _do_upload() -> None:
+        from google.cloud import storage  # import tardío para no romper sin el paquete
+
+        client = storage.Client()
+        bucket = client.bucket(settings.gcs_bucket)
+        blob = bucket.blob(blob_name)
+        blob.upload_from_string(data, content_type="application/octet-stream")
+        logger.info(
+            "GCS upload completado: gs://%s/%s (%d bytes)",
+            settings.gcs_bucket,
+            blob_name,
+            len(data),
+        )
+
+    try:
+        await asyncio.to_thread(_do_upload)
+    except Exception as exc:
+        # No interrumpir el flujo principal si GCS falla (caché local sigue disponible)
+        logger.warning("Error al subir a GCS (%s): %s — se omite", blob_name, exc)
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +244,16 @@ async def _head_ok(url: str, client: httpx.AsyncClient) -> bool:
             async with client.stream("GET", url, headers=_DEFAULT_HEADERS) as r:
                 return r.status_code == 200
         return resp.status_code == 200
+    except httpx.RemoteProtocolError:
+        # Servidor desconecta sin enviar respuesta (ej. bcrp.gob.pe) → GET sin redirect
+        # No seguimos redirects: un 302 a la homepage significa que el recurso no existe.
+        try:
+            async with client.stream(
+                "GET", url, headers=_DEFAULT_HEADERS, follow_redirects=False
+            ) as r:
+                return r.status_code == 200
+        except httpx.RequestError:
+            return False
     except httpx.RequestError:
         return False
 
@@ -260,18 +295,43 @@ async def find_latest_sbs_xls(
     )
 
 
-async def find_latest_sbs_iesf(client: httpx.AsyncClient) -> str:
-    """Encuentra la URL del Informe de Estabilidad Financiera (IESF) más reciente.
+async def find_latest_sbs_iesf(
+    client: httpx.AsyncClient,
+    *,
+    semestre: str | None = None,
+) -> str:
+    """Encuentra la URL del IESF más reciente, o el del semestre indicado.
 
-    Prueba variantes en orden: edición 2 (nov) → 2A → 1 (may) → 1A,
-    retrocediendo hasta 2 años si ninguna está disponible.
+    Si ``semestre`` es None, prueba en orden: edición 2 (nov) → 2A → 1 (may) → 1A,
+    retrocediendo hasta 3 años.  Si ``semestre`` está dado (ej. "2024-H2"),
+    busca primero la edición correspondiente y usa fallback al comportamiento
+    por defecto si no se encuentra.
+
+    Args:
+        semestre: "YYYY-H1" o "YYYY-H2". None = buscar el más reciente.
 
     Returns:
-        URL del PDF más reciente encontrado.
+        URL del PDF encontrado.
 
     Raises:
         RuntimeError: Si no se encontró ningún IESF.
     """
+    if semestre is not None:
+        from app.core.config import semester_to_iesf_edition
+
+        sem_year = int(semestre.split("-")[0])
+        target_edition = semester_to_iesf_edition(semestre)
+        other_edition = 1 if target_edition == 2 else 2
+
+        for edition in (target_edition, other_edition):
+            for suffix in ("", "A"):
+                url = build_sbs_iesf_url(sem_year, edition, suffix)
+                if await _head_ok(url, client):
+                    logger.info("IESF para %s: %s", semestre, url)
+                    return url
+
+        raise RuntimeError(f"No se encontró IESF para semestre {semestre}")
+
     now = datetime.now()
     for year in range(now.year, now.year - 3, -1):
         for edition, suffix_variants in [(2, ["", "A"]), (1, ["", "A"])]:
@@ -284,15 +344,37 @@ async def find_latest_sbs_iesf(client: httpx.AsyncClient) -> str:
     raise RuntimeError("No se encontró ningún IESF disponible en los últimos 3 años")
 
 
-async def find_latest_bcrp_ref(client: httpx.AsyncClient) -> str:
-    """Encuentra la URL del Reporte de Estabilidad Financiera (REF) del BCRP más reciente.
+async def find_latest_bcrp_ref(
+    client: httpx.AsyncClient,
+    *,
+    semestre: str | None = None,
+) -> str:
+    """Encuentra la URL del REF-BCRP más reciente, o el del semestre indicado.
+
+    Args:
+        semestre: "YYYY-H1" o "YYYY-H2". None = buscar el más reciente.
 
     Returns:
-        URL del PDF más reciente.
+        URL del PDF encontrado.
 
     Raises:
         RuntimeError: Si no se encontró ningún REF.
     """
+    if semestre is not None:
+        from app.core.config import semester_to_bcrp_month
+
+        sem_year = int(semestre.split("-")[0])
+        target_mes = semester_to_bcrp_month(semestre)
+        other_mes = "mayo" if target_mes == "noviembre" else "noviembre"
+
+        for mes in (target_mes, other_mes):
+            url = build_bcrp_ref_url(sem_year, mes)
+            if await _head_ok(url, client):
+                logger.info("BCRP REF para %s: %s", semestre, url)
+                return url
+
+        raise RuntimeError(f"No se encontró REF-BCRP para semestre {semestre}")
+
     now = datetime.now()
     for year in range(now.year, now.year - 3, -1):
         for mes in ("noviembre", "mayo"):

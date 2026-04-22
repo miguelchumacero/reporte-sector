@@ -10,21 +10,22 @@ class FinancialEntry(BaseModel):
     """Una empresa con sus valores financieros por año."""
 
     name: str
-    year_2022: Optional[float] = None
-    year_2023: Optional[float] = None
-    year_2024: Optional[float] = None
+    # Mapa {año: valor}; las claves son los mismos años de SectorFinancialData.years
+    values: Dict[int, Optional[float]] = Field(default_factory=dict)
 
 
 class SectorFinancialData(BaseModel):
     """Tablas financieras para un sector (Sheet 2 - Detalle Excel)."""
 
     sector_name: str
+    # Años de datos en orden ascendente (ej. [2022, 2023, 2024])
+    years: List[int] = Field(default_factory=list)
     # Tabla izquierda: ingresos / primas ganadas netas
     revenue_table: List[FinancialEntry] = Field(default_factory=list)
     # Tabla derecha: utilidades / participación de mercado
     profit_or_share_table: List[FinancialEntry] = Field(default_factory=list)
-    # Total del mercado asegurador (solo Seguros)
-    market_total: Optional[Dict[str, float]] = None
+    # Total del mercado asegurador (solo Seguros) — claves son años enteros
+    market_total: Optional[Dict[int, float]] = None
     # Unidades de la tabla izquierda (ej. "Miles Soles", "%")
     left_unit: str = "Valor nominal (Miles Soles)"
     # Unidades de la tabla derecha

@@ -25,7 +25,13 @@ xlrd>=2.0                  # Leer archivos .XLS (Excel 97-2003) del Boletín SBS
 respx>=0.21                # Mock de httpx para tests unitarios
 
 # -----------------------------------------------------------------------
-# Fase 3 (LLM analysis) — descomentar cuando se implemente
+# Fase 3 (LLM analysis)
 # -----------------------------------------------------------------------
-# google-genai>=1.0          # SDK oficial Gemini (sustituye google-generativeai)
-# google-cloud-storage>=2.16 # GCS para cachear PDFs en Cloud Run
+google-genai>=1.0          # SDK oficial Gemini (sustituye google-generativeai)
+google-cloud-storage>=2.16 # GCS para cachear PDFs en Cloud Run
+
+# -----------------------------------------------------------------------
+# Google Drive (subida de reportes finalizados)
+# -----------------------------------------------------------------------
+google-api-python-client>=2.100  # Cliente Drive API v3
+google-auth>=2.20                 # Autenticación service account

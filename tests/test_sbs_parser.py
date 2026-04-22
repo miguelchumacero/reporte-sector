@@ -154,14 +154,14 @@ class TestParseBancaFinancialData:
     def test_2024_values_not_none_when_present(self, banca_xls_2024: bytes):
         result = parse_banca_financial_data({2024: banca_xls_2024})
         for entry in result.revenue_table:
-            assert entry.year_2024 is not None, f"year_2024 no debe ser None para {entry.name}"
+            assert entry.values.get(2024) is not None, f"values[2024] no debe ser None para {entry.name}"
 
     def test_missing_year_yields_none(self, banca_xls_2024: bytes):
-        """Al pasar solo 2024, los años 2022 y 2023 deben ser None."""
+        """Al pasar solo 2024, los años 2022 y 2023 no deben estar en values."""
         result = parse_banca_financial_data({2024: banca_xls_2024})
         for entry in result.revenue_table:
-            assert entry.year_2022 is None, f"year_2022 debe ser None para {entry.name}"
-            assert entry.year_2023 is None, f"year_2023 debe ser None para {entry.name}"
+            assert entry.values.get(2022) is None, f"values[2022] debe ser None para {entry.name}"
+            assert entry.values.get(2023) is None, f"values[2023] debe ser None para {entry.name}"
 
     def test_bcp_is_largest_bank_by_revenue(self, banca_xls_2024: bytes):
         """BCP debe aparecer primero (mayor banco del Perú por ingresos)."""
@@ -179,9 +179,10 @@ class TestParseBancaFinancialData:
         if not result.revenue_table:
             pytest.skip("revenue_table vacío")
         bcp = result.revenue_table[0]
-        if bcp.year_2024 is not None:
-            assert 5_000_000 < bcp.year_2024 < 100_000_000, (
-                f"Valor fuera de rango esperado: {bcp.year_2024}"
+        val_2024 = bcp.values.get(2024)
+        if val_2024 is not None:
+            assert 5_000_000 < val_2024 < 100_000_000, (
+                f"Valor fuera de rango esperado: {val_2024}"
             )
 
     def test_multi_year_combines_correctly(self, banca_xls_multi: dict[int, bytes]):
@@ -189,11 +190,10 @@ class TestParseBancaFinancialData:
         result = parse_banca_financial_data(banca_xls_multi)
         years_available = set(banca_xls_multi.keys())
         for entry in result.revenue_table[:3]:
-            has_any_year = any([
-                (entry.year_2022 is not None and 2022 in years_available),
-                (entry.year_2023 is not None and 2023 in years_available),
-                (entry.year_2024 is not None and 2024 in years_available),
-            ])
+            has_any_year = any(
+                yr in years_available and entry.values.get(yr) is not None
+                for yr in years_available
+            )
             assert has_any_year, f"Entrada {entry.name} no tiene ningún año con valor"
 
     def test_source_url_is_sbs(self, banca_xls_2024: bytes):
@@ -235,24 +235,32 @@ class TestParseSegurosFinancialData:
         result = parse_seguros_financial_data({}, {2024: seguros_ranking_xls_2024})
         assert len(result.revenue_table) > 0
 
-    def test_market_shares_as_decimals(self, seguros_ranking_xls_2024: bytes):
-        """Las participaciones de mercado deben estar entre 0 y 1 (no 0 y 100)."""
-        result = parse_seguros_financial_data({}, {2024: seguros_ranking_xls_2024})
-        for entry in result.profit_or_share_table:
-            if entry.year_2024 is not None:
-                assert 0 < entry.year_2024 <= 1.0, (
-                    f"Participación fuera de rango [0,1]: {entry.name} = {entry.year_2024}"
-                )
+    def test_profit_table_from_s203(
+        self, seguros_income_xls_2024: bytes, seguros_ranking_xls_2024: bytes
+    ):
+        """profit_or_share_table debe contener utilidad neta en Miles de Soles (no porcentajes)."""
+        result = parse_seguros_financial_data(
+            {2024: seguros_income_xls_2024}, {2024: seguros_ranking_xls_2024}
+        )
+        assert len(result.profit_or_share_table) > 0, "profit_or_share_table no debe estar vacío"
+        vals_2024 = [
+            e.values.get(2024)
+            for e in result.profit_or_share_table
+            if e.values.get(2024) is not None
+        ]
+        assert any(v > 100_000 for v in vals_2024), (
+            "Se esperan valores de utilidad neta en Miles de Soles (>100,000 para top aseguradoras)"
+        )
 
-    def test_market_shares_sum_to_approximately_one(self, seguros_ranking_xls_2024: bytes):
-        """La suma de participaciones debe ser ≈ 1.0 (±10% por diferencias de cobertura)."""
-        result = parse_seguros_financial_data({}, {2024: seguros_ranking_xls_2024})
-        shares = [e.year_2024 for e in result.profit_or_share_table if e.year_2024]
-        if not shares:
-            pytest.skip("No se obtuvieron participaciones de mercado del XLS")
-        total = sum(shares)
-        assert 0.7 <= total <= 1.15, (
-            f"Suma de participaciones fuera de rango esperado: {total:.4f}"
+    def test_profit_table_label_is_utilidad_neta(
+        self, seguros_income_xls_2024: bytes, seguros_ranking_xls_2024: bytes
+    ):
+        """El right_table_label debe indicar utilidad neta, no participación de mercado."""
+        result = parse_seguros_financial_data(
+            {2024: seguros_income_xls_2024}, {2024: seguros_ranking_xls_2024}
+        )
+        assert "utilidad" in result.right_table_label.lower(), (
+            f"right_table_label inesperado: {result.right_table_label}"
         )
 
     def test_market_total_exists(
@@ -262,7 +270,7 @@ class TestParseSegurosFinancialData:
             {2024: seguros_income_xls_2024}, {2024: seguros_ranking_xls_2024}
         )
         if result.market_total:
-            assert result.market_total.get("2024", 0) > 10_000_000, (
+            assert result.market_total.get(2024, 0) > 10_000_000, (
                 "Total del mercado asegurador debe ser > 10M soles"
             )
 
