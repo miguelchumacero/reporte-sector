@@ -4,8 +4,8 @@ Fase 3 — Análisis sectorial con Gemini.
 Responsabilidades:
 - Columnas G/H: Gemini Pro analiza PDFs regulatorios (IESF-SBS + REF-BCRP) y extrae
   retos_principales y tendencias con structured output.
-- Columnas F/I/E(Seguros): Gemini Flash con Google Search grounding obtiene
-  competencia_futura, benchmark_global y ranking_utilidades actualizados de la web.
+- Columnas F/I: Gemini Flash con Google Search grounding obtiene
+  competencia_futura y benchmark_global actualizados de la web.
 
 Optimización de tokens (Context Caching):
   Los PDFs (especialmente el IESF ~500K tokens) se suben una sola vez a la caché de
@@ -66,8 +66,6 @@ class SectorWebOutput(BaseModel):
     benchmark_global: str = ""
     """Columna I — referentes globales del sector (fuera de Perú)."""
 
-    ranking_utilidades: str = ""
-    """Columna E — ranking de utilidades (solo Seguros; vacío para Banca)."""
 
 
 # ---------------------------------------------------------------------------
@@ -178,19 +176,13 @@ _SECTOR_WEB_PROMPTS: dict[str, str] = {
         "### BENCHMARK_GLOBAL\n"
         "[5 insurtechs o aseguradoras digitales líderes a nivel global (fuera de Perú). "
         "Formato: '- NombreEmpresa     País', uno por línea.]\n\n"
-        "### RANKING_UTILIDADES\n"
-        "[Ranking de las 5-7 aseguradoras peruanas por utilidad neta en el último año "
-        "disponible (2023 o 2024). Formato numerado: '1. Empresa', uno por línea.]\n\n"
         "Ejemplo de formato (no copies estos datos, busca los reales):\n"
         "### COMPETENCIA_FUTURA\n"
         "Betterfly\n"
         "Seguro Simple\n\n"
         "### BENCHMARK_GLOBAL\n"
         "- Lemonade     EE.UU.\n"
-        "- Bolttech     Singapur\n\n"
-        "### RANKING_UTILIDADES\n"
-        "1. Pacífico Seguros\n"
-        "2. Rímac\n"
+        "- Bolttech     Singapur\n"
     ),
 }
 
@@ -432,7 +424,6 @@ def _search_sector_web(sector_name: str) -> SectorWebOutput:
     return SectorWebOutput(
         competencia_futura=sections.get("COMPETENCIA_FUTURA", ""),
         benchmark_global=sections.get("BENCHMARK_GLOBAL", ""),
-        ranking_utilidades=sections.get("RANKING_UTILIDADES", ""),
     )
 
 
@@ -528,8 +519,7 @@ async def analyze_sector_web(
         retry_base_delay: Segundos base para backoff.
 
     Returns:
-        ``SectorWebOutput`` con competencia_futura, benchmark_global y (para Seguros)
-        ranking_utilidades.
+        ``SectorWebOutput`` con competencia_futura y benchmark_global.
     """
     last_exc: Exception | None = None
     for attempt in range(1, max_retries + 1):

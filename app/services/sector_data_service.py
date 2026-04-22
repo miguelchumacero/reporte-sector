@@ -84,8 +84,7 @@ def build_seguros_analysis(
     """Construye SectorAnalysis de Seguros combinando datos financieros + fixtures cualitativos.
 
     - ranking_ventas se deriva del XLS (S-342, primas ganadas netas).
-    - ranking_utilidades no puede derivarse de S-342 (mercado != utilidad contable);
-      se usa fixture con el ranking de utilidades del Excel de referencia.
+    - ranking_utilidades se deriva de S-203 (utilidad neta del ejercicio), igual que Sheet 2.
     - retos_principales y tendencias vacíos (Fase 3 LLM).
     """
     return SectorAnalysis(
@@ -93,7 +92,7 @@ def build_seguros_analysis(
         prioridad=1.0,
         periodo=semestre or get_latest_semester(),
         ranking_ventas=_derive_ranking_string(fd.revenue_table),
-        ranking_utilidades="",  # Fase 3 web search (S-342 no tiene utilidades)
+        ranking_utilidades=_derive_ranking_string(fd.profit_or_share_table),
         competencia_futura="",  # Fase 3 web search
         retos_principales="",   # Fase 3 LLM
         tendencias="",           # Fase 3 LLM

@@ -166,8 +166,7 @@ async def enrich_with_web_search(
     *,
     progress_callback: ProgressCb | None = None,
 ) -> list[SectorAnalysis]:
-    """Rellena competencia_futura, benchmark_global y ranking_utilidades (Seguros)
-    via Gemini Flash con Google Search grounding.
+    """Rellena competencia_futura y benchmark_global via Gemini Flash con Google Search grounding.
 
     Procesa sectores en secuencia con una breve pausa entre ellos.
     Si el web search de un sector falla, se conserva el análisis base.
@@ -203,10 +202,6 @@ async def enrich_with_web_search(
                 "competencia_futura": web_output.competencia_futura,
                 "benchmark_global": web_output.benchmark_global,
             }
-            # ranking_utilidades solo se actualiza si web devolvió algo
-            # (para Banca se deja el derivado del XLS)
-            if web_output.ranking_utilidades:
-                update["ranking_utilidades"] = web_output.ranking_utilidades
 
             enriched.append(analysis.model_copy(update=update))
             logger.info("Web search completado: %s", analysis.nombre_sector)
