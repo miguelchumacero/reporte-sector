@@ -78,6 +78,10 @@ gcloud run deploy reporte-sector `
 > `--source .` hace el build automáticamente con Cloud Build — no necesitas
 > Docker instalado localmente. El proceso tarda ~3-5 minutos la primera vez.
 
+> **`--max-instances 1`** es requerido con la configuración actual: los jobs asíncronos se
+> almacenan en memoria y no se comparten entre instancias. Para escalar horizontalmente
+> se necesita un backend Redis como almacenamiento compartido.
+
 > **IMPORTANTE — `--set-secrets` reemplaza todos los secretos.** Si luego agregas
 > más secretos con `--set-secrets`, incluye TODOS en el mismo comando separados
 > por comas (ej. `--set-secrets KEY1=s1:latest,KEY2=s2:latest`), de lo contrario
@@ -237,8 +241,8 @@ Cloud Run mantiene todas las variables de entorno y secretos del deploy anterior
 | Variable | Descripción | Default |
 |----------|-------------|---------|
 | `GOOGLE_API_KEY` | API Key de Google AI Studio (Gemini) — **requerida** | — |
-| `GEMINI_MODEL` | Modelo Flash (búsqueda web) | `gemini-2.5-flash` |
-| `GEMINI_PRO_MODEL` | Modelo Pro (análisis PDFs) | `gemini-2.5-pro` |
+| `GEMINI_MODEL` | Gemini Flash — búsqueda web Google Search (cols F/I/E) | `gemini-2.5-flash` |
+| `GEMINI_PRO_MODEL` | Gemini Pro — análisis documental PDFs IESF+REF (cols G/H) | `gemini-2.5-pro` |
 | `GCS_BUCKET` | Bucket GCS para caché compartida entre instancias | — opcional |
 | `GOOGLE_DRIVE_FOLDER_ID` | ID carpeta de Drive destino | — opcional |
 | `GOOGLE_DRIVE_CREDENTIALS_JSON` | JSON del service account dedicado a Drive — **requerido para Drive** | — opcional |

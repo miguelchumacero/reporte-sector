@@ -78,7 +78,7 @@ POST /generate-async  ó  /generate-from-sources
            ▼
 ┌──────────────────────┐
 │  2. fetch_xls        │  Descarga XLS SBS en paralelo  [15%]
-│  document_fetcher.py │  B-2201 (Banca) + S-342 (Seguros) × 3 años
+│  document_fetcher.py │  B-2201 (Banca) + S-342/S-203 (Seguros) × 3 años
 └──────────┬───────────┘
            │
            ▼
@@ -145,8 +145,9 @@ Para cada sector y cada año:
 URL: https://intranet2.sbs.gob.pe/estadistica/financiera/{año}/{Mes}/{código}-{abrev}{año}.XLS
 
 Códigos:
-  B-2201  → Banca (Balance General + G&P)
-  S-342   → Seguros (Ranking de Primas por Ramos)
+  B-2201  → Banca: revenue (ingresos financieros) + profit (utilidad neta)
+  S-342   → Seguros: revenue (primas ganadas netas)
+  S-203   → Seguros: profit (utilidad neta del ejercicio)
 
 Estrategia de mes:
   1. Intenta Diciembre  (mes 12)
@@ -169,23 +170,31 @@ El archivo tiene extensión `.XLS` pero es formato XLSX (ZIP). Se detecta por ma
 ```
 Hoja '2' (Estado de Ganancias y Pérdidas):
   Fila 6  → nombres de bancos
-  Fila 9  → INGRESOS FINANCIEROS         → revenue_table
-  Fila 75 → RESULTADO ANTES DE IMPUESTO  → profit_or_share_table
+  Fila 9  → INGRESOS FINANCIEROS          → revenue_table
+  Fila 79 → RESULTADO NETO DEL EJERCICIO  → profit_or_share_table
   Cada banco ocupa columnas cada 4; la columna TOTAL = nombre_col + 2
 ```
 
-### Seguros (S-342)
+### Seguros — S-342 (revenue) + S-203 (profit)
 
-Archivo XLS binario (Excel 97-2003). Se lee con `xlrd`.
+Archivos XLS binarios (Excel 97-2003). Se leen con `xlrd`.
 
+**S-342** — Primas ganadas netas → `revenue_table`:
 ```
 Hoja 'P005' (Ranking de Primas Netas):
   Filas desde 10:
     col 1 → nombre aseguradora
     col 2 → monto en SOLES → ÷1000 = Miles Soles  → revenue_table
-    col 4 → participación %  → ÷100 = decimal      → profit_or_share_table
   Primera fila "Total" → total del mercado asegurador
   Break al primer Total (evita subtotales de ramos)
+```
+
+**S-203** — Utilidad neta del ejercicio → `profit_or_share_table`:
+```
+Hoja 'P002' (Estado de Resultados por Empresa):
+  Fila buscada por etiqueta "UTILIDAD NETA DEL EJERCICIO" (no offset fijo)
+    col company_col + 2 → valor TOTAL de cada aseguradora
+  Consolidar La Positiva + La Positiva Vida (suma de ambas filas)
 ```
 
 ---

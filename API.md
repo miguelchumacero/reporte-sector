@@ -32,6 +32,15 @@ Verificación de disponibilidad del servidor.
 
 ---
 
+### `POST /v1/reports/generate`
+
+Genera el reporte a partir de datos `ReportData` pasados directamente en el body. **Solo para testing de la plantilla Excel (Fase 1)** — no descarga datos del SBS ni llama a Gemini.
+
+**Response `200`**  
+`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+
+---
+
 ### `POST /v1/reports/generate-async`
 
 Inicia la generación del reporte en background y retorna de inmediato.
@@ -93,16 +102,16 @@ source.onmessage = (e) => {
 
 | `step` | `progress` | Descripción |
 |--------|-----------|-------------|
-| `init` | 0 | Job iniciado |
-| `fetch_xls` | 10 | Descargando datos XLS del SBS |
-| `parse_xls` | 25 | Procesando tablas financieras |
-| `fetch_pdfs` | 35 | Descargando PDFs regulatorios (IESF / REF-BCRP) |
-| `cache_pdfs` | 45 | Subiendo PDFs a caché Gemini |
-| `llm_web_banca` | 50 | Búsqueda web con Gemini — Banca |
-| `llm_web_seguros` | 60 | Búsqueda web con Gemini — Seguros |
-| `llm_pdf_banca` | 70 | Análisis de PDFs con Gemini Pro — Banca |
-| `llm_pdf_seguros` | 80 | Análisis de PDFs con Gemini Pro — Seguros |
-| `build_excel` | 95 | Construyendo archivo Excel |
+| `init` | 5 | Job iniciado, resolviendo semestre |
+| `fetch_xls` | 15 | Descargando datos XLS del SBS |
+| `parse_xls` | 30 | Procesando tablas financieras |
+| `fetch_pdfs` | 42 | Descargando PDFs regulatorios (IESF / REF-BCRP) |
+| `cache_pdfs` | 50 | Subiendo PDFs a caché Gemini |
+| `llm_web_banca` | 55 | Búsqueda web con Gemini Flash — Banca (cols F/I/E) |
+| `llm_web_seguros` | 65 | Búsqueda web con Gemini Flash — Seguros (cols F/I/E) |
+| `llm_pdf_banca` | 68 | Análisis de PDFs con Gemini Pro — Banca (cols G/H) |
+| `llm_pdf_seguros` | 82 | Análisis de PDFs con Gemini Pro — Seguros (cols G/H) |
+| `build_excel` | 92 | Construyendo archivo Excel |
 | `done` | 100 | Completado — listo para descargar |
 | `failed` | — | Error — ver campo `message` |
 

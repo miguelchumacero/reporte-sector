@@ -48,9 +48,9 @@ https://intranet2.sbs.gob.pe/estadistica/financiera/2024/Noviembre/B-2201-no2024
 
 | Código   | Contenido                                        | Sector  | Usado |
 |----------|--------------------------------------------------|---------|-------|
-| `B-2201` | Balance General + Estado de Ganancias y Pérdidas | Banca   | ✅    |
-| `S-342`  | Ranking de Primas de Seguros Netas por Ramos     | Seguros | ✅    |
-| `S-203`  | Estado de Resultados por Empresa (Seguros)       | Seguros | ❌ Descartado (valores post-cesión no coinciden con referencia) |
+| `B-2201` | Balance General + Estado de Ganancias y Pérdidas | Banca   | ✅ revenue (ingresos financieros) + profit (utilidad neta) |
+| `S-342`  | Ranking de Primas de Seguros Netas por Ramos     | Seguros | ✅ revenue (primas ganadas netas) |
+| `S-203`  | Estado de Resultados por Empresa (Seguros)       | Seguros | ✅ profit (utilidad neta del ejercicio) |
 
 ### Página web fuente (para link en el reporte)
 ```
@@ -141,7 +141,7 @@ def _is_xlsx(data: bytes) -> bool:
 Fila 6:  Nombres de bancos (distribuidos en columnas)
 Fila 7:  Subheaders por banco → MN / ME / TOTAL
 Fila 9:  INGRESOS FINANCIEROS          → revenue
-Fila 75: RESULTADO ANTES DE IMPUESTO   → profit
+Fila 79: RESULTADO NETO DEL EJERCICIO  → profit
 ```
 
 ### Layout de columnas
@@ -169,11 +169,11 @@ for col_idx, cell in enumerate(row_6):
     if name and "total" not in name.lower():
         bank_cols[name] = col_idx
 
-# 2. Por cada banco extraer fila 9 y fila 75
+# 2. Por cada banco extraer fila 9 y fila 79
 for bank, name_col in bank_cols.items():
     total_col = name_col + 2
     revenue[bank] = row_9[total_col]
-    profit[bank]  = row_75[total_col]
+    profit[bank]  = row_79[total_col]
 
 # 3. Top 8 ordenado por ingresos del año más reciente
 ```
@@ -246,7 +246,47 @@ participacion  = porcentaje / 100.0     # S-342 reporta 18.5 → se guarda 0.185
 
 ---
 
-## 6. Modelos de Datos Resultantes
+## 6. Parser S-203 — Seguros (Utilidad Neta)
+
+### Estructura de la hoja
+
+**Hoja:** `'P002'` (Estado de Resultados por Empresa)
+
+```
+Fila 4 (0-indexed): Nombres de aseguradoras
+Fila variable:      UTILIDAD NETA DEL EJERCICIO — buscada por etiqueta, no por offset fijo
+  col company_col + 2 → valor TOTAL de cada aseguradora
+```
+
+> A diferencia del B-2201, la fila de utilidad **no tiene offset fijo**. El parser busca
+> en columna A la primera fila que contenga "UTILIDAD" y "NETA" (case-insensitive), excluyendo
+> variantes como "UTILIDAD NETA POR ACCIÓN".
+
+### Quirks críticos
+
+**Consolidación "La Positiva"**
+
+Igual que en S-342, "LA POSITIVA" y "LA POSITIVA VIDA" aparecen como filas separadas
+y se suman post-parseo:
+
+```python
+if "LA POSITIVA VIDA" in data and "LA POSITIVA" in data:
+    data["LA POSITIVA"] += data["LA POSITIVA VIDA"]
+    del data["LA POSITIVA VIDA"]
+```
+
+### Uso
+
+S-203 alimenta `profit_or_share_table` de Seguros (utilidad neta del ejercicio en Miles Soles).
+S-342 alimenta `revenue_table` de Seguros (primas ganadas netas en Miles Soles).
+
+### Unidades
+
+Los valores vienen en **Miles de Soles** directamente (sin conversión).
+
+---
+
+## 7. Modelos de Datos Resultantes
 
 ```python
 class FinancialEntry(BaseModel):
@@ -267,14 +307,15 @@ class SectorFinancialData(BaseModel):
 
 ---
 
-## 7. Flujo Completo
+## 8. Flujo Completo
 
 ```
 1. Determinar semestre → años [Y-2, Y-1, Y]
          ↓
 2. Descargar para cada año (paralelo con asyncio.gather):
-   - B-2201: GET .../B-2201-di{año}.XLS  (fallback: Noviembre si 404)
-   - S-342:  GET .../S-342-di{año}.XLS   (fallback: Noviembre si 404)
+   - B-2201: GET .../B-2201-di{año}.XLS  (fallback: Noviembre si 404)  → Banca
+   - S-342:  GET .../S-342-di{año}.XLS   (fallback: Noviembre si 404)  → Seguros revenue
+   - S-203:  GET .../S-203-di{año}.XLS   (fallback: Noviembre si 404)  → Seguros profit
    Caché local con TTL 24h
          ↓
 3. Detectar formato (magic bytes PK\x03\x04 → XLSX, sino XLS binario)
@@ -283,7 +324,7 @@ class SectorFinancialData(BaseModel):
    - Hoja '2'
    - Fila 6  → detectar bancos y columnas (excluir "total"/"sucursal")
    - Fila 9  → ingresos financieros (col_nombre + 2)
-   - Fila 75 → resultado antes de impuestos (col_nombre + 2)
+   - Fila 79 → resultado neto del ejercicio (col_nombre + 2)
    - Top 8 por ingresos del año más reciente
          ↓
 5. Parsear S-342 con xlrd:
@@ -294,12 +335,18 @@ class SectorFinancialData(BaseModel):
    - Convertir: Soles → Miles (/1000), % → decimal (/100)
    - Top 8 por primas del año más reciente
          ↓
-6. Retornar SectorFinancialData → alimenta Hoja 2 del Excel
+6. Parsear S-203 con xlrd:
+   - Hoja 'P002'
+   - Buscar fila "UTILIDAD NETA DEL EJERCICIO" por etiqueta (no offset fijo)
+   - Consolidar La Positiva + La Positiva Vida
+   - Top 8 por utilidad del año más reciente
+         ↓
+7. Retornar SectorFinancialData → alimenta Hoja 2 del Excel
 ```
 
 ---
 
-## 8. Dependencias
+## 9. Dependencias
 
 ```
 httpx>=0.27     # HTTP async con caché
@@ -309,7 +356,7 @@ xlrd>=2.0       # Leer XLS binario (S-342)
 
 ---
 
-## 9. Diagnóstico
+## 10. Diagnóstico
 
 Si el SBS cambia el layout de algún XLS:
 

@@ -1,6 +1,8 @@
 # Reporte Sector
 
-Automatización de inteligencia comercial por sectores para Neo. Genera un informe Excel en formato fijo analizando documentos regulatorios financieros del Perú (SBS, BCRP) con IA generativa (Gemini), complementado con búsqueda web para sectores no financieros.
+Automatización de inteligencia comercial por sectores para Neo. Genera un informe Excel en formato fijo analizando datos financieros regulatorios del Perú (SBS, BCRP) con IA generativa (Gemini), complementado con búsqueda web.
+
+**Sectores cubiertos:** Banca y Seguros (únicos con datos machine-readable estables del SBS).
 
 ## Stack Técnico
 
@@ -10,10 +12,10 @@ Automatización de inteligencia comercial por sectores para Neo. Genera un infor
 | Modelos | Pydantic v2 + pydantic-settings | ≥2.7 |
 | Excel | openpyxl | ≥3.1 |
 | HTTP client | httpx (async) | ≥0.27 |
-| PDF (Fase 2) | PyMuPDF (fitz) | ≥1.24 |
-| XLS (Fase 2) | xlrd | ≥2.0 |
-| LLM (Fase 3) | google-genai SDK | ≥1.0 |
-| GCS (Fase 3) | google-cloud-storage | ≥2.16 |
+| PDF | PyMuPDF + pymupdf4llm | ≥1.24 / ≥0.0.17 |
+| XLS | xlrd | ≥2.0 |
+| LLM | google-genai SDK | ≥1.0 |
+| GCS | google-cloud-storage | ≥2.16 |
 | Tests | pytest + respx | ≥8.0 / ≥0.21 |
 | Gestor de paquetes | **uv** | ≥0.11 |
 | Deploy | Google Cloud Run | — |
@@ -30,7 +32,7 @@ Activa según tu sistema:
 - **Windows:** `.venv\Scripts\activate`
 - **Linux/macOS:** `source .venv/bin/activate`
 
-> **Nota:** En Windows, evita usar Python de la Microsoft Store; `uv venv` crea un entorno limpio sin problemas de DLL.
+> **Nota:** En Windows, evita usar Python de la Microsoft Store; `uv venv` crea un entorno limpio sin problemas de DLL (relevante para PyMuPDF).
 
 ### 2. Instalar dependencias
 
@@ -44,12 +46,10 @@ uv pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edita `.env` con:
-- `GOOGLE_API_KEY` — API key de Google AI Studio (Fase 3)
-- `GCS_BUCKET` — Bucket GCS para cachear PDFs (Fase 3)
-- `DEBUG` — Modo debug FastAPI (opcional)
-- `CACHE_DIR` — Directorio caché local (default: `.cache/sbs`)
-- `CACHE_TTL_HOURS` — TTL del caché en horas (default: 24)
+Edita `.env` con al menos:
+- `GOOGLE_API_KEY` — API key de Google AI Studio (requerida para LLM)
+
+El resto tiene defaults razonables. Ver tabla de variables más abajo.
 
 ### 4. Correr servidor de desarrollo
 
@@ -59,27 +59,32 @@ uv run uvicorn app.main:app --reload
 
 La API estará disponible en `http://localhost:8000` (Swagger UI en `/docs`).
 
-### 5. Ejecutar tests
+### 5. Verificación rápida
 
 ```bash
-# Tests unitarios (sin red)
-uv run pytest tests/ -v -m "not integration"
-
-# Tests de integración (requiere red + fixtures)
-uv run pytest tests/ -v -m integration
-```
-
-### 6. Scripts útiles
-
-```bash
-# Generar plantilla de prueba (Fase 1)
+# Fase 1 — Plantilla Excel (64 checks)
 uv run python scripts/generate_test_template.py
 
-# Descargar fixtures XLS reales del SBS (una sola vez)
-uv run python scripts/download_sbs_fixtures.py
+# Fase 2 — Datos SBS (99/99 checks, sin LLM)
+uv run python scripts/generate_report_from_fixtures.py
 
-# Inspeccionar estructura interna de XLS
-uv run python scripts/inspect_sbs_xls.py output/archivo.XLS
+# Tests unitarios (sin red)
+uv run pytest tests/ -v -m "not integration"   # → 78 PASS
+```
+
+### 6. Generar un reporte completo
+
+```bash
+# Síncrono — bloquea hasta completar (~2-4 min con LLM)
+curl -X POST "http://localhost:8000/v1/reports/generate-from-sources?use_llm=true" \
+  --output output/reporte.xlsx
+
+# Asíncrono — retorna job_id inmediatamente
+curl -s -X POST "http://localhost:8000/v1/reports/generate-async?use_llm=true"
+# → {"job_id":"...", "events_url":"...", "download_url":"..."}
+
+curl -N "http://localhost:8000/v1/reports/{job_id}/events"   # SSE stream
+curl "http://localhost:8000/v1/reports/{job_id}/download" --output output/reporte.xlsx
 ```
 
 ## Arquitectura
@@ -87,87 +92,80 @@ uv run python scripts/inspect_sbs_xls.py output/archivo.XLS
 ```
 reporte-sector/
 ├── app/
-│   ├── main.py                        # FastAPI — endpoints /v1/reports/*
+│   ├── main.py                        # FastAPI — sync + async endpoints + SSE + CORS
 │   ├── core/config.py                 # Settings (pydantic-settings) + MONTH_MAP
 │   ├── models/
 │   │   ├── sector.py                  # SectorAnalysis, SectorFinancialData, ReportData
-│   │   └── report.py                  # GenerateReportRequest (Fase 3)
+│   │   └── job.py                     # JobStatus, JobState, AsyncJobResponse
 │   ├── templates/
-│   │   └── excel_template.py          # ExcelTemplateBuilder — determinista
+│   │   └── excel_template.py          # ExcelTemplateBuilder — determinista, sin LLM
 │   └── services/
-│       ├── document_fetcher.py        # (Fase 2) Descarga XLS/PDFs + caché
-│       ├── pdf_processor.py           # (Fase 2) Extracción texto/tablas con PyMuPDF
-│       ├── sbs_parser.py              # (Fase 2) XLS bytes → SectorFinancialData
-│       ├── sector_data_service.py     # (Fase 2) Orquestador por sector
-│       ├── llm_analyzer.py            # (Fase 3) Análisis con Gemini
-│       ├── report_generator.py        # (Fase 3) Orquestador completo
-│       └── excel_builder.py           # (Fase 3) Rellena columnas con LLM
+│       ├── document_fetcher.py        # XLS/PDFs SBS+BCRP, caché local, GCS upload
+│       ├── sbs_parser.py              # XLS bytes → SectorFinancialData (xlrd/openpyxl)
+│       ├── sector_data_service.py     # Fetch + parse + build_*_analysis()
+│       ├── llm_analyzer.py            # Gemini: context cache + retries + structured output
+│       ├── report_generator.py        # Orquestador: datos + caché + LLM + progress_callback
+│       ├── excel_builder.py           # Wrapper ExcelTemplateBuilder con validación G/H
+│       ├── job_manager.py             # Jobs en memoria + historial SSE
+│       └── drive_uploader.py          # Subida a Google Drive (service account)
 ├── tests/
-│   ├── test_excel_template.py         # 19 tests: estructura + estilos
-│   ├── test_document_fetcher.py       # 25 tests: URLs, caché, mock fetch
-│   ├── test_pdf_processor.py          # 11 tests (skip si falta VC++ Runtime)
-│   ├── test_sbs_parser.py             # 34 tests: parser XLS con fixtures
+│   ├── test_excel_template.py         # 19 tests — estructura + estilos
+│   ├── test_sbs_parser.py             # 34 tests — parser con fixtures XLS reales
 │   └── fixtures/
-│       ├── sample_sector_data.py      # Datos de ejemplo reales
-│       └── sbs/                       # XLS descargados (gitignore)
+│       ├── sample_sector_data.py      # Datos de referencia: BANCA_FINANCIAL, SEGUROS_FINANCIAL
+│       └── sbs/                       # XLS reales B-2201, S-203, S-342 × 2022-2024 (gitignore)
 ├── scripts/
-│   ├── generate_test_template.py      # Genera output/test_template.xlsx
-│   ├── download_sbs_fixtures.py       # Descarga XLS del SBS
-│   └── inspect_sbs_xls.py             # Inspecciona XLS
-├── output/                            # Archivos generados (gitignore)
-└── .cache/                            # Caché local (gitignore)
+│   ├── generate_test_template.py      # output/test_template.xlsx + 64 checks
+│   ├── generate_report_from_fixtures.py  # Validación end-to-end: 99/99 checks
+│   ├── download_sbs_fixtures.py       # Descarga XLS → tests/fixtures/sbs/
+│   ├── authorize_drive.py             # Genera drive_token.json para OAuth local
+│   └── inspect_sbs_xls.py             # Inspecciona estructura de un XLS del SBS
+└── output/                            # Archivos generados (gitignore)
 ```
 
 ## Fases de Implementación
 
-### ✓ Fase 1 — Plantilla Excel (COMPLETADA)
-
-Estructura del proyecto + plantilla Excel determinista.
-
-**Verificación:**
-```bash
-uv run pytest tests/test_excel_template.py -v   # → 19 PASS
-```
-
-### ✓ Fase 2 — Adquisición de Datos (COMPLETADA)
-
-Descarga y parseo de datos reales del Boletín Estadístico SBS, IESF y REF.
-
-**Fuentes:**
-- **SBS Boletín Estadístico:** `intranet2.sbs.gob.pe` (B-2201, S-203, S-342)
-- **SBS IESF:** Informe de Estabilidad Financiera (PDF)
-- **BCRP REF:** Reporte de Estabilidad Financiera (PDF)
-
-**Verificación:**
-```bash
-uv run pytest tests/ -v -m "not integration"    # → 92 PASS (sin red)
-```
-
-### ⏳ Fase 3 — Análisis LLM (EN DESARROLLO)
-
-Análisis con Gemini para rellenar columnas G (Retos) y H (Tendencias).
-
-**Modelos recomendados:**
-- `gemini-2.5-pro` — análisis profundo, máxima calidad (1M context)
-- `gemini-2.0-flash` — iteración rápida, costo reducido
-
-**Endpoints:**
-```
-POST /v1/reports/generate?periodo=2025-11&sectors=Banca
-→ output/reporte_{periodo}_{timestamp}.xlsx
-```
+| Fase | Estado | Descripción |
+|------|--------|-------------|
+| **1 — Plantilla Excel** | ✅ | ExcelTemplateBuilder determinista, 19 tests |
+| **2 — Adquisición de Datos** | ✅ | XLS SBS → Sheet 2 + rankings auto, 99/99 checks |
+| **3 — Análisis LLM** | ✅ | Gemini Pro (G/H) + Flash web search (F/I/E) |
+| **4 — API Async + SSE** | ✅ | Jobs en memoria, SSE progress, frontend-ready |
+| **5 — Context Caching** | ✅ | PDFs subidos 1 vez, ~50% ahorro tokens PDF |
 
 ## Variables de Entorno
 
 | Variable | Descripción | Requerida | Default |
 |---------|------------|---------|---------|
-| `GOOGLE_API_KEY` | API key Google AI Studio | Fase 3 | — |
-| `GEMINI_MODEL` | Modelo Gemini | No | `gemini-2.5-pro` |
-| `GCS_BUCKET` | Bucket GCS para caché | Fase 3 | — |
-| `DEBUG` | Modo debug FastAPI | No | `False` |
+| `GOOGLE_API_KEY` | API key de Google AI Studio | Sí (con LLM) | — |
+| `GEMINI_MODEL` | Gemini Flash — web search (cols F/I/E) | No | `gemini-2.5-flash` |
+| `GEMINI_PRO_MODEL` | Gemini Pro — análisis PDFs (cols G/H) | No | `gemini-2.5-pro` |
+| `GCS_BUCKET` | Bucket GCS para caché compartida en Cloud Run | No | — (caché local) |
+| `GOOGLE_DRIVE_FOLDER_ID` | ID de la carpeta Drive destino | No | — |
+| `GOOGLE_DRIVE_CREDENTIALS_JSON` | JSON del service account para Drive | No* | — |
 | `CACHE_DIR` | Directorio caché local | No | `.cache/sbs` |
-| `CACHE_TTL_HOURS` | TTL caché en horas | No | `24` |
-| `SBS_INTRANET_URL` | URL base SBS | No | configurado |
+| `CACHE_TTL_HOURS` | TTL caché local en horas | No | `24` |
+| `DEBUG` | Modo debug FastAPI | No | `false` |
+
+> `GOOGLE_DRIVE_CREDENTIALS_JSON` es requerido si `GOOGLE_DRIVE_FOLDER_ID` está configurado.
+> Las credenciales ADC de Cloud Run no cubren Google Workspace APIs.
+
+## Endpoints
+
+```
+GET  /health
+POST /v1/reports/generate                       # Fase 1: ReportData manual en body (testing)
+POST /v1/reports/generate-from-sources          # Fases 2+3: síncrono, bloquea hasta fin
+     ?sectors=Banca&sectors=Seguros             #   (default: ambos)
+     &semestre=2024-H2                          #   (default: último publicado)
+     &use_llm=true                              #   false → sin Gemini
+POST /v1/reports/generate-async                 # Fases 2+3: asíncrono, retorna job_id
+GET  /v1/reports/{job_id}/status                # Estado del job (polling)
+GET  /v1/reports/{job_id}/events                # Stream SSE de progreso
+GET  /v1/reports/{job_id}/download              # Descarga el Excel cuando status=done
+```
+
+Ver `API.md` para la referencia completa de integración frontend.
 
 ## Requisitos del Sistema
 
@@ -177,27 +175,17 @@ POST /v1/reports/generate?periodo=2025-11&sectors=Banca
   winget install --id Microsoft.VCRedist.2015+.x64
   ```
 
-## Deploy en Google Cloud Run
+## Deploy
 
-```bash
-# Build e push de imagen
-gcloud builds submit --tag gcr.io/{PROJECT_ID}/reporte-sector
+Ver `DEPLOY.md` para la guía completa paso a paso en Google Cloud Run.
 
-# Deploy
-gcloud run deploy reporte-sector \
-  --image gcr.io/{PROJECT_ID}/reporte-sector \
-  --platform managed \
-  --region us-central1 \
-  --set-env-vars GOOGLE_API_KEY={KEY},GCS_BUCKET={BUCKET}
+**Proyecto GCP:** `automatizacion-cliente` · **Región:** `us-east1`  
+**URL:** `https://reporte-sector-421322092403.us-east1.run.app`
+
+```powershell
+# Redeploy rápido (mantiene secretos y env vars existentes)
+gcloud run deploy reporte-sector --source . --region us-east1
 ```
-
-## Notas Importantes
-
-- Los informes SBS y BCRP se publican en **mayo y noviembre** de cada año
-- El Boletín Estadístico SBS se actualiza mensualmente
-- Los datos de **Diciembre** de cada año son el snapshot anual de referencia
-- El parser XLS usa offsets fijos confirmados empíricamente. Si SBS cambia el layout, ejecuta `scripts/inspect_sbs_xls.py`
-- Para sectores no regulados (Telecom, Retail, Belleza): datos de fixtures con fuentes documentadas
 
 ## Licencia
 
